@@ -1,0 +1,12 @@
+{
+  "profiles": {
+    "PhiDuo": {
+      "commandName": "Project",
+      "launchBrowser": false,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "applicationUrl": "http://0.0.0.0:19831"
+    }
+  }
+}

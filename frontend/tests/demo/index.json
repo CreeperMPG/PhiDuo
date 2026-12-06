@@ -1,0 +1,24 @@
+{
+  "formatVersion": 1,
+  "generatedAt": 1764660000000,
+  "songs": {
+    "demo": {
+      "title": "示例谱面",
+      "artist": "PhiDuo",
+      "charter": "内置",
+      "charts": [
+        { "difficulty": "IN", "level": 14.8, "file": "demo.json", "filetype": "json", "charter": "内置" }
+      ]
+    },
+    "demo-mh": {
+      "title": "双押长条演示",
+      "artist": "PhiDuo",
+      "charter": "内置",
+      "charts": [
+        { "difficulty": "IN", "level": 12.0, "file": "demo-mh.json", "filetype": "json", "charter": "内置" },
+        { "difficulty": "AT", "level": 15.6, "file": "demo-mh.json", "filetype": "json", "charter": "内置（同一文件，演示多难度）" },
+        { "difficulty": "SP", "level": 16.2, "file": "demo-mh.json", "filetype": "json", "charter": "内置（演示 Others）" }
+      ]
+    }
+  }
+}

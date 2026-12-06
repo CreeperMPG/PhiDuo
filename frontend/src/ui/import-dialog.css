@@ -1,0 +1,124 @@
+.import-dialog.set__panel {
+  width: min(560px, calc(100% - 32px));
+  max-height: 86dvh;
+  padding: 0;
+  color: var(--text);
+}
+
+.import-dialog:not([open]) {
+  display: none;
+}
+
+.import-dialog::backdrop {
+  background: rgba(24, 28, 40, 0.38);
+  backdrop-filter: blur(2px);
+}
+
+.import-dialog form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.import-dialog .set__body {
+  overflow: auto;
+}
+
+.import-dialog__files {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.import-dialog__picker {
+  grid-column: 1;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--control);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.import-dialog__picker:hover,
+.import-dialog__picker:has(+ .import-dialog__file:focus-visible) {
+  border-color: var(--accent-border);
+}
+
+.import-dialog__file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.import-dialog__filename {
+  grid-column: 2;
+  overflow: hidden;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.import-dialog [data-clear] {
+  grid-column: 3;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.import-dialog__metadata {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.import-dialog__metadata label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.import-dialog__title-field {
+  grid-column: 1 / -1;
+}
+
+.import-dialog__metadata input {
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-soft);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.import-dialog__metadata input:focus-visible {
+  outline: 1px solid var(--accent);
+}
+
+.import-dialog__message {
+  flex: 1;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.import-dialog__message.is-error {
+  color: var(--danger);
+}
+
+.import-dialog__confirm {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.import-dialog .set__foot button {
+  flex: none;
+}

@@ -1,0 +1,40 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+/frontend/public/assets/
+
+# 本地验收截图
+artifacts
+
+
+# 本地曲库路径和后端构建输出
+/backend/chart-library.local.json
+/backend/chart-indexes/
+/backend/bin/
+/backend/obj/
+/backend/.vs/
+/backend/wwwroot/
+/backend/.frontend-build-*/
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+releases

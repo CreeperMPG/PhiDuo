@@ -1,0 +1,26 @@
+{
+  "name": "phiduo",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "typecheck": "tsc",
+    "build": "tsc && vite build",
+    "build:backend": "tsc && node scripts/build-backend.mjs",
+    "preview": "vite preview",
+    "clean": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\"",
+    "demo:chart": "node scripts/make-demo-chart.mjs",
+    "verify:fast": "node scripts/verify-fast.mjs",
+    "audit:holds": "node scripts/audit-holds.mjs",
+    "test:jank": "node scripts/jank-test.mjs",
+    "verify:autoplay": "node scripts/verify-autoplay.mjs",
+    "verify:real": "node scripts/verify-real-autoplay.mjs",
+    "compare:real": "node scripts/compare-real-chart.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.1",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0"
+  }
+}
