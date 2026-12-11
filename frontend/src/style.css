@@ -72,6 +72,11 @@ body {
   display: none;
 }
 
+/* .btn 自己的 display 会盖掉 [hidden] 的 UA 默认值（同 .pause-menu[hidden] 的坑） */
+.bar__actions .btn[hidden] {
+  display: none;
+}
+
 .bar__actions {
   display: flex;
   gap: 8px;
@@ -259,6 +264,15 @@ body {
   touch-action: none;
 }
 
+/*
+ * 转板：整个游玩画面（canvas、画在里面的 HUD、暂停菜单）一起转 180°。
+ * 旋转不改变布局尺寸，所以 CanvasStage 的 ResizeObserver 不会被触发；
+ * 指针坐标的镜像在 CanvasStage.toLogical() 里按 flipped 处理。
+ */
+.stage.is-flipped {
+  transform: rotate(180deg);
+}
+
 .phi-stage__canvas {
   position: relative;
   display: block;
@@ -287,7 +301,15 @@ body {
 .pause-menu {
   position: absolute;
   z-index: 1;
-  inset: 0;
+  /*
+   * 对齐「游玩画面」而不是整个舞台：--game-view-* 由 CanvasStage 按 canvas 的
+   * 实际显示矩形写入（含 16:9 夹紧与游戏画面尺寸/位置设置）。这样画面被缩小、
+   * 或宽屏左右留边时，按钮尺寸（下面的 cq 单位）和全屏按钮的角落定位
+   * 都跟着游玩画面走，不会按整个舞台去算。
+   */
+  inset: var(--game-view-top, 0px) auto auto var(--game-view-left, 0px);
+  width: var(--game-view-width, 100%);
+  height: var(--game-view-height, 100%);
   display: flex;
   align-items: center;
   justify-content: center;

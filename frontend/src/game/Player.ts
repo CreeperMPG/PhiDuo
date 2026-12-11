@@ -80,6 +80,8 @@ export class Player {
   private resumeAudioPending = false
 
   onEnd: ((player: Player) => void) | null = null
+  /** 播放状态变化回调（intro → playing → outro → ended），用于刷新依赖状态的界面 */
+  onStateChange: ((player: Player) => void) | null = null
 
   constructor(
     stage: CanvasStage,
@@ -104,6 +106,13 @@ export class Player {
 
   get playState(): PlayState {
     return this.state
+  }
+
+  /** 播放状态只经这里修改，保证状态变化能被外部同步（如顶栏按钮可用性） */
+  private setState(next: PlayState): void {
+    if (this.state === next) return
+    this.state = next
+    this.onStateChange?.(this)
   }
 
   blocksPointer(x: number, y: number): boolean {
@@ -233,7 +242,7 @@ export class Player {
   debugRender(clock: number): void {
     this.stop()
     this.clock = clock
-    this.state = 'playing'
+    this.setState('playing')
     this.scene.evaluate(clock)
     this.scene.evaluateBlockAreas(clock)
     this.render(performance.now())
@@ -263,7 +272,7 @@ export class Player {
     }
 
     this.clock = clock
-    this.state = 'playing'
+    this.setState('playing')
     this.scene.evaluate(clock)
     this.scene.evaluateBlockAreas(clock)
     this.render(performance.now())
@@ -283,7 +292,7 @@ export class Player {
     this.particles = []
     this.clock = 0
     this.fps = 60
-    this.state = 'intro'
+    this.setState('intro')
     this.bgmStarted = false
     this.judgedClock = 0
     this.audioEndedClock = -1
@@ -442,7 +451,7 @@ export class Player {
     if (this.state === 'intro') {
       this.clock = 0
       if (elapsed >= TIMING.intro) {
-        this.state = 'playing'
+        this.setState('playing')
         this.startBgm()
       }
     }
@@ -478,13 +487,13 @@ export class Player {
       // 结束时间 = max(谱面最后一个要素, 音乐末尾)：音乐还没放完就不能提前结算
       if (this.clock >= this.endTime) {
         this.clock = this.endTime
-        this.state = 'outro'
+        this.setState('outro')
         this.outbreakAt = elapsed
       }
     }
 
     if (this.state === 'outro' && elapsed - this.outbreakAt >= TIMING.outro) {
-      this.state = 'ended'
+      this.setState('ended')
       this.bgm?.pause()
       this.onEnd?.(this)
     }

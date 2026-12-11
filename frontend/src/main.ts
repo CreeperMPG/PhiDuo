@@ -21,12 +21,13 @@ app.innerHTML = `
   <header class="bar">
     <span class="brand-name">Phi Duo</span>
     <div class="bar__actions">
+      <button class="btn ghost" type="button" id="rotate-board" aria-pressed="false" hidden>转板</button>
       <button class="btn ghost" type="button" popovertarget="play-options">游玩选项</button>
       <button class="btn ghost" id="settings" type="button" title="设置">设置</button>
       <button class="btn ghost" type="button" popovertarget="about">关于</button>
     </div>
     <section id="about" class="bar__play-options bar__about" popover aria-labelledby="about-title">
-      <h2 id="about-title">Phi Duo 版本 1.0.0</h2>
+      <h2 id="about-title">Phi Duo 版本 1.0.1</h2>
       <p>音乐游戏 Phigros 的网页模拟器，目前支持官方谱面</p>
       <p>Phi Duo 为开源软件，<a href="https://GitHub.com/CreeperMPG/PhiDuo" target="_blank" rel="noopener noreferrer">https://GitHub.com/CreeperMPG/PhiDuo</a></p>
       <p>本项目为非官方玩家项目，与南京鸽游网络有限公司及《Phigros》官方不存在授权、合作或运营关系。</p>
@@ -53,23 +54,24 @@ app.innerHTML = `
   </header>
   <main class="stage-host">
     <div class="game-screen" inert>
-      <div class="stage" id="stage"></div>
-      <div class="pause-menu" role="group" aria-label="暂停菜单" hidden>
-        <button type="button" id="pause-exit" aria-label="退出">
-          <img class="pause-menu__artwork" src="${import.meta.env.BASE_URL}assets/ui/back.svg" alt="" />
-        </button>
-        <button type="button" id="pause-retry" aria-label="重开">
-          <img class="pause-menu__artwork" src="${import.meta.env.BASE_URL}assets/ui/retry.svg" alt="" />
-        </button>
-        <button type="button" id="pause-resume" aria-label="继续">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M0 0 24 12 0 24Z"/></svg>
-        </button>
-        <button type="button" id="pause-fullscreen" class="pause-menu__fullscreen" aria-label="全屏" aria-pressed="false">
-          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path class="fullscreen-enter" d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>
-            <path class="fullscreen-exit" d="M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5"/>
-          </svg>
-        </button>
+      <div class="stage" id="stage">
+        <div class="pause-menu" role="group" aria-label="暂停菜单" hidden>
+          <button type="button" id="pause-exit" aria-label="退出">
+            <img class="pause-menu__artwork" src="${import.meta.env.BASE_URL}assets/ui/back.svg" alt="" />
+          </button>
+          <button type="button" id="pause-retry" aria-label="重开">
+            <img class="pause-menu__artwork" src="${import.meta.env.BASE_URL}assets/ui/retry.svg" alt="" />
+          </button>
+          <button type="button" id="pause-resume" aria-label="继续">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M0 0 24 12 0 24Z"/></svg>
+          </button>
+          <button type="button" id="pause-fullscreen" class="pause-menu__fullscreen" aria-label="全屏" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path class="fullscreen-enter" d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>
+              <path class="fullscreen-exit" d="M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5"/>
+            </svg>
+          </button>
+        </div>
       </div>
     </div>
   </main>
@@ -84,6 +86,7 @@ const pauseRetry = document.querySelector<HTMLButtonElement>('#pause-retry')!
 const pauseResume = document.querySelector<HTMLButtonElement>('#pause-resume')!
 const pauseFullscreen = document.querySelector<HTMLButtonElement>('#pause-fullscreen')!
 const settingsButton = document.querySelector<HTMLButtonElement>('#settings')!
+const rotateBoardButton = document.querySelector<HTMLButtonElement>('#rotate-board')!
 
 const stage = new CanvasStage(stageEl)
 const resultScreen = new ResultScreen(stageEl, () => {
@@ -234,10 +237,34 @@ function renderStageBackground(): void {
   stage.present()
 }
 
+/**
+ * 转板：把游玩画面（canvas 与画在内的 HUD）连同暂停菜单一起旋转 180°。
+ *
+ * 只影响游玩中的画面，所以旋转作用在 #stage 上，顶栏和谱面库不受影响；
+ * 指针坐标的镜像由 CanvasStage.flipped 处理，判定位置与画面一致。
+ */
+let boardFlipped = false
+
+function setBoardFlipped(flipped: boolean): void {
+  boardFlipped = flipped
+  stageEl.classList.toggle('is-flipped', flipped)
+  stage.flipped = flipped
+  rotateBoardButton.setAttribute('aria-pressed', String(flipped))
+}
+
+/** 按当前所处的界面与播放状态刷新「转板」按钮：谱面库不显示，其它页面置灰 */
+function syncRotateButton(): void {
+  // 结算页仍留在 .is-playing 里，所以“不显示”只由谱面库决定
+  rotateBoardButton.hidden = !stageHost.classList.contains('is-playing')
+  rotateBoardButton.disabled = player?.playState !== 'playing'
+  rotateBoardButton.setAttribute('aria-pressed', String(boardFlipped))
+}
+
 function updatePauseUi(): void {
   const paused = player?.paused ?? false
   pauseMenu.hidden = !paused
   if (paused) renderer.clearPauseArm()
+  syncRotateButton()
 }
 
 function togglePause(): void {
@@ -281,7 +308,10 @@ async function startPlayback(): Promise<void> {
   void sfx.prepareResultMusic(playingChart.difficulty)
   // 音频 + 谱面延迟（延迟来自设置面板；重开时沿用同一份）
   next.setAudio(audioUrl ?? null, settings.audioDelayMs)
+  next.onStateChange = () => syncRotateButton()
   next.onEnd = (finished) => {
+    // 结算页不旋转：离场时自动复位
+    setBoardFlipped(false)
     updatePauseUi()
     syncPlayOptions()
     resultScreen.show(playingChart, finished.statsView, illustrationUrl, startedWithAutoplay, playbackSpeed)
@@ -329,6 +359,8 @@ async function leaveFullscreen(): Promise<void> {
 }
 
 async function exitToLibrary(): Promise<void> {
+  // 回到谱面库前复位旋转，避免影响非游玩界面
+  setBoardFlipped(false)
   disposePlayer()
   showGameScreen(false)
   await Promise.allSettled(gameScreen.getAnimations().map(animation => animation.finished))
@@ -362,6 +394,12 @@ settingsButton.addEventListener('click', () => {
   settings.toggle()
 })
 
+// 顶栏「转板」：游玩中/暂停时把画面旋转 180°
+rotateBoardButton.addEventListener('click', () => {
+  if (rotateBoardButton.disabled) return
+  setBoardFlipped(!boardFlipped)
+})
+
 // 游玩中左上角的暂停按钮
 stage.canvas.addEventListener('pointerdown', (event) => {
   if (!player || player.paused) return
@@ -392,6 +430,7 @@ stage.onResize = () => {
 }
 
 renderStageBackground()
+syncRotateButton()
 void library.load()
 
 // 开发期调试入口（生产构建会被 tree-shake 掉）

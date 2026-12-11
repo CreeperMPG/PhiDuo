@@ -728,11 +728,10 @@ export class GameRenderer {
 
   /** 左上角无边框暂停按钮：点一次亮圈，圈还在时再点一次才暂停 */
   private drawPauseButton(ctx: CanvasRenderingContext2D, L: number, view: FrameView): void {
-    // 暂停时保留图标，交由暂停遮罩压暗。
-    if (view.state === 'outro' || (!view.paused && view.resumeCountdown > 0)) {
-      this.pauseButton.active = false
-      return
-    }
+    // 与 HUD 的其它元素（右上角分数等）保持同一可见性：暂停遮罩下、恢复倒计时、
+    // 结尾转场都照常绘制，HUD 整体滑入滑出时图标也跟着走。
+    // 是否可点单独控制：暂停界面和结尾转场不再接受点击。
+    const interactive = !view.paused && view.state !== 'outro'
 
     const iconH = 0.66 * L
     const barW = 0.184 * L
@@ -770,7 +769,7 @@ export class GameRenderer {
     ctx.fill()
     ctx.restore()
 
-    this.pauseButton = { x: cx, y: cy, radius: 0.85 * L, active: !view.paused }
+    this.pauseButton = { x: cx, y: cy, radius: 0.85 * L, active: interactive }
   }
 
   private drawHud(ctx: CanvasRenderingContext2D, W: number, H: number, view: FrameView): void {

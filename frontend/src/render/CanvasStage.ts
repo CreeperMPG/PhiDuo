@@ -49,6 +49,13 @@ export class CanvasStage {
   /** 尺寸变化回调（渲染器可借此重建缓存） */
   onResize: (() => void) | null = null
 
+  /**
+   * 画面是否被整体旋转了 180°（转板）。
+   * 旋转由 #stage 的 CSS transform 完成，包围盒不变，但指针的归一化坐标要取反，
+   * 否则判定位置会和看到的画面上下左右相反。
+   */
+  flipped = false
+
   private readonly maxPixelRatio: number
   private readonly maxAspect: number
   private gameShape: { aspect: number; maxHeight: number } | null = null
@@ -248,8 +255,13 @@ export class CanvasStage {
   /** 客户端坐标 → 逻辑画布坐标（后续手动游玩用） */
   toLogical(clientX: number, clientY: number): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect()
-    const nx = rect.width === 0 ? 0 : (clientX - rect.left) / rect.width
-    const ny = rect.height === 0 ? 0 : (clientY - rect.top) / rect.height
+    let nx = rect.width === 0 ? 0 : (clientX - rect.left) / rect.width
+    let ny = rect.height === 0 ? 0 : (clientY - rect.top) / rect.height
+    // 转板：画布绕自身中心转了 180°，包围盒不变，但元素的局部坐标要镜像
+    if (this.flipped) {
+      nx = 1 - nx
+      ny = 1 - ny
+    }
     return {
       x: nx * this.deviceWidth - this.offsetX,
       y: ny * this.deviceHeight - this.offsetY,
