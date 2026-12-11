@@ -291,7 +291,10 @@ export class JudgementSystem {
         cand.holdPulseAt = clock + 30 / Math.max(1e-6, candBpm)
         this.settle(cand, cand.holdGrade, candDelta, true, stats, results)
       }
-      break
+      // 样本被判给「邻近音符」时不能结束：当前音符还没拿到自己的样本，
+      // 否则同刻多指时（例如双押里靠前的音符不是离按下点最近的那颗）
+      // 会把样本让给邻居后自己再也拿不到，最终误判成 Miss。
+      if (cand === note) break
     }
   }
 
