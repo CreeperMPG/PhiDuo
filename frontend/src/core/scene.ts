@@ -28,9 +28,9 @@ export interface NoteState extends ChartNote {
   angle: number
   alpha: number
   visible: boolean
-  /** 是否已经越过判定线 */
-  passed: boolean
-  passedFrames: number
+  /** 点击匹配独立于 Drag/Flick 的锁定和 Hold 头判。 */
+  clickMatched: boolean
+  lastContact: number
   /**
    * 是否曾经到过判定线上方。
    * 负流速段里音符会从判定线下面升上来，这种“从下面来”的音符在越过线之前不渲染；
@@ -66,8 +66,8 @@ function createNoteState(note: ChartNote): NoteState {
     angle: 0,
     alpha: 0,
     visible: false,
-    passed: false,
-    passedFrames: 0,
+    clickMatched: false,
+    lastContact: 0,
     everAbove: false,
     distance: 0,
     tanX: 1,
@@ -131,8 +131,8 @@ export class Scene {
       note.angle = 0
       note.alpha = 0
       note.visible = false
-      note.passed = false
-      note.passedFrames = 0
+      note.clickMatched = false
+      note.lastContact = 0
       note.everAbove = false
       note.distance = 0
       note.settled = false
@@ -190,7 +190,6 @@ export class Scene {
     const cy = H / 2
     const notes = this.notes
     const lines = this.lines
-    const chartLines = this.chart.lines
 
     for (let i = 0; i < notes.length; i++) {
       const note = notes[i]
@@ -219,12 +218,12 @@ export class Scene {
       }
 
       const line = lines[note.lineIndex]
-      const chartLine = chartLines[note.lineIndex]
       const dir = note.above ? 1 : -1
 
       // 普通音符：按滚动位置差下落（F_note − F(t)），即判定线速度。
       // Hold 头前使用线速积分，其他音符按自身速度缩放滚动距离。
-      const floorDiff = (note.floorPosition - chartLine.speed.samplePos(c)) * this.scrollSpeedScale
+      // 每条线已在 evaluateLines 采样一次，所有音符复用同一滚动位置。
+      const floorDiff = note.floorPosition * this.scrollSpeedScale - line.position
       const currentFloorPosition = floorDiff * (note.kind === 'hold' ? 1 : note.speed)
       // Hold 头过线后改用「真实时间」继续下坠，速度恒为 η：
       //   d = (T − c) × η × 0.6H
@@ -249,8 +248,6 @@ export class Scene {
 
       const passed = c >= note.time
       if (trackPassed && !note.settled) {
-        if (note.passed) note.passedFrames++
-        else if (passed) note.passed = true
         if (floorDiff > 0) note.everAbove = true
       }
 
@@ -273,7 +270,7 @@ export class Scene {
         // Hold 过线：靠贴线裁剪显示剩余长度（正在按或按到一半）
         alpha = 1
       } else {
-        // 单点音符越线但没判定：继续下落，160ms 内淡出
+        // 单点音符越线但没判定：继续下落，按判定窗口淡出
         alpha = Math.max(1 - (c - note.time) / TIMING.passedFade, 0)
       }
 

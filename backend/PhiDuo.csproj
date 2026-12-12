@@ -10,6 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Content Update="effects/*.effects.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Remove="chart-indexes/**;chart-library.local.json" />
   </ItemGroup>
 </Project>

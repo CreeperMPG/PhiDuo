@@ -22,9 +22,9 @@ export const LAYOUT = {
   scrollUnit: 0.6,
   /** 谱面滚动位置接近零时的舍入容差。 */
   floorPositionEpsilon: 0.001,
-  /** 判定半宽：0.118125 W */
-  judgeHalfWidth: 0.118125,
-  /**
+  /** 判定半宽，单位为谱面 positionX */
+  clickRadius: 1.9,
+  swipeRadius: 2.1,
   /** Note width, normalized at a 3:2 viewport. */
   noteSize: 0.197 / 1.5,
   /** 判定线绘制长度：5.76 H（远长于画面，保证任意角度都盖满） */
@@ -43,16 +43,18 @@ export const TIMING = {
   /** 曲终到成绩面板开始入场的总时长。 */
   outro: 3.45,
   /** 未判定音符越过判定线后的淡出时长 */
-  passedFade: 0.16,
+  passedFade: 0.18,
   /** 判定窗口（秒） */
   perfect: 0.08,
-  good: 0.16,
-  /** 提前超过 good 视为 Bad 的阈值（仅 Tap） */
-  badEarly: 0.16,
-  /** 超时未击打需要的过线帧数（低帧保护） */
-  missFrames: 4,
-  /** Hold 尾巴最后这段时间不再要求按住（可以提前松手） */
-  holdTailGrace: 0.2,
+  good: 0.18,
+  badEarly: 0.22,
+  drag: 0.1,
+  flick: 0.14,
+  lockLead: 0.005,
+  matchGap: 0.01,
+  holdTailGrace: 0.22,
+  holdReleaseGrace: 3 / 60,
+  holdLateMiss: 0.25,
   /** Tap 判 Bad 后：位置定格、暗红显示并在这段时间内线性淡出 */
   badDuration: 0.5,
   /** 打击特效总时长 */

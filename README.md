@@ -60,6 +60,8 @@ pnpm -C frontend verify:fast
 
 快速验证读取 `frontend/tests/` 中的演示与测试谱面。更多后端配置见[后端说明](backend/README.md)。
 
+要从 Unity Prefab 和 Android 安装包生成本地特效包，请参阅[谱面特效转换指南](docs/level-effects.md)。
+
 ## 项目声明
 
 本项目为非官方玩家项目，与南京鸽游网络有限公司及《Phigros》官方不存在授权、合作或运营关系。

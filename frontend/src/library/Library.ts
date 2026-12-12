@@ -1,3 +1,4 @@
+import { matchEffects, readEffects, type EffectPack } from '../core/effectPack.ts'
 import './library.css'
 import {
   DIFFICULTY_TABS,
@@ -12,6 +13,7 @@ import { openPez, extractPezBlob, extractPezMedia, readPezInfoByUrl, extractPezB
 
 /** 选中谱面并点「开始」时交给外部的数据 */
 export interface LibraryPlayRequest {
+  effects?: EffectPack
   chartText: string
   chartName: string
   title: string
@@ -28,6 +30,7 @@ export interface LibraryPlayRequest {
 }
 
 export interface LibraryOptions {
+  supportsLocalEffects?: boolean
   /** 谱包列表地址，默认 `${BASE_URL}chart/chart_packs.json` */
   manifestUrl?: string
   /** 选好谱面、按下「开始」时回调 */
@@ -57,6 +60,8 @@ export class Library {
   private readonly options: LibraryOptions
   private readonly base: string
 
+  private supplements = new Set<string>()
+  private effects = new Map<string, EffectPack>()
   private packs: PackInfo[] = []
   private packId = ''
   private index: PackIndex | null = null
@@ -161,7 +166,15 @@ export class Library {
     if (this.packs.length > 0 && this.index) return
     this.hintEl.textContent = '正在读取谱包列表…'
     try {
-      const packs = await this.fetchPacks()
+      const [packs, effects] = await Promise.all([
+        this.fetchPacks(),
+        fetchJson(`${this.base}chart/effect_packs.json`).then(readEffects).catch(() => new Map<string, EffectPack>()),
+      ])
+      this.supplements = new Set([...effects].filter(([, pack]) => pack.supplement).map(([id]) => id))
+      if (!this.options.supportsLocalEffects) {
+        for (const [id, pack] of effects) if (!Object.keys(pack.tracks).length) effects.delete(id)
+      }
+      this.effects = effects
       this.packs = packs.sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
       this.packSelect.innerHTML = ''
       for (const pack of this.packs) {
@@ -246,7 +259,10 @@ export class Library {
     for (const [songId, song] of Object.entries(index.songs)) {
       const title = song.title?.trim() || songId
       const artist = song.artist?.trim() || 'Unknown'
-      for (const entry of song.charts) {
+      const entries = this.supplements.has(songId) && !song.charts.some(c => c.difficulty.toUpperCase() === 'SP')
+        ? [...song.charts, { difficulty: 'SP', level: '?', file: '../local-effects/message-sp.pez', filetype: 'pez' as const }]
+        : song.charts
+      for (const entry of entries) {
         rows.push({
           packId: this.packId,
           songId,
@@ -416,6 +432,9 @@ export class Library {
         <span>谱师</span><b>${escapeHtml(charter)}</b>
         <span>画师</span><b>${escapeHtml(illustrator)}</b>
       </div>
+      ${matchEffects(this.effects.get(row.songId), row.difficulty, row.levelText) ? `
+        <label class="lib__effects"><input type="checkbox" data-effects />启用特殊效果</label>
+      ` : ''}
       <div class="lib__actions">
         <button class="lib__btn" type="button" data-action="back">返回</button>
         <button class="lib__btn lib__btn--primary" type="button" data-action="play">开始</button>
@@ -528,9 +547,23 @@ export class Library {
     try {
       const chart = await this.loadChartText(row, showProgress)
       if (!isCurrent()) return
+      const effects = this.detailEl.querySelector<HTMLInputElement>('[data-effects]')?.checked
+        ? matchEffects(this.effects.get(row.songId), row.difficulty, row.levelText) : undefined
+      if (effects?.localShader && !effects.local
+        && this.options.supportsLocalEffects) {
+        showProgress('加载本地特效…')
+        try {
+          const data = await fetchJson(`${this.base}chart/local-effects/${encodeURIComponent(row.songId)}.json`) as EffectPack['local'] & { version: number, songId: string }
+          if (data.version === 2 && data.songId === row.songId) effects.local = data
+        } catch (error) {
+          console.warn('本地特效加载失败，使用兼容效果', error)
+        }
+        if (!isCurrent()) return
+      }
       const packName = this.packs.find((pack) => pack.id === row.packId)?.name ?? row.packId
       showProgress('准备游玩…')
       await this.options.onPlay({
+        effects,
         chartText: chart.chartText,
         chartName: chart.chartName,
         title: row.title,

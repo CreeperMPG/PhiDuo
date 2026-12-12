@@ -21,6 +21,7 @@ artifacts
 /backend/chart-library.local.json
 /backend/chart-indexes/
 /backend/bin/
+local-effects/
 /backend/obj/
 /backend/.vs/
 /backend/wwwroot/
@@ -38,3 +39,5 @@ artifacts
 *.sw?
 
 releases
+__pycache__
+effects

@@ -1,3 +1,5 @@
+import { blockAppearance, sampleTrack, type EffectPack, type LocalEffects } from '../core/effectPack.ts'
+import { LevelEffects } from './LevelEffects.ts'
 import { DEFAULT_DIFFICULTY_LABEL, LAYOUT, TIMING } from '../core/constants.ts'
 import type { Scene, NoteState } from '../core/scene.ts'
 import type { Stats } from '../core/stats.ts'
@@ -105,6 +107,8 @@ export class GameRenderer {
   backgroundDim = 0.75
   weakenBlockArea = false
   private blockMask: HTMLCanvasElement | null = null
+  effects?: EffectPack
+  private levelEffects: LevelEffects | null | undefined
   private blockEffect: BlockAreaEffect | null | undefined
   private readonly assets: Assets
   private gradient: CanvasGradient | null = null
@@ -133,11 +137,24 @@ export class GameRenderer {
     const H = stage.height
     const intro = view.state === 'intro'
 
-    this.drawBackground(ctx, W, H)
+    const local = this.prepareEffects(stage)
+    const showArt = local?.scene?.showIllustration !== false
+      && !(local?.hideBackground !== undefined && view.clock >= local.hideBackground)
+    this.drawBackground(ctx, W, H, showArt)
     if (view.finished) return
+    const mask = this.levelEffects?.backgroundMask(this.effects, view.clock)
+    if (mask && !intro) {
+      ctx.fillStyle = `rgba(0,0,0,${mask})`
+      ctx.fillRect(0, 0, W, H)
+    }
+    if (local) this.levelEffects?.drawParticles(ctx, W, H, view.clock)
+    const appearance = blockAppearance(local?.scene, this.weakenBlockArea || !stage.gl)
+    if (local?.hud && !intro) this.drawChapterBackdrop(ctx, W, H, view.clock, local)
     let overlay = ctx
     if (view.outroTime < TIMING.outroHud) {
-      if (!intro && (this.weakenBlockArea || !stage.gl)) this.drawBlockAreas(ctx, W, H, view)
+      if (!intro && appearance.reduced && appearance.opacity > 0) {
+        this.drawBlockAreas(ctx, W, H, view, appearance.opacity)
+      }
       this.drawLines(ctx, H, view)
       if (!intro) {
         this.drawNotes(ctx, W, H, view)
@@ -145,7 +162,11 @@ export class GameRenderer {
         this.drawParticles(ctx, W, view)
       }
       this.drawHud(ctx, W, H, view)
-      if (!intro && this.drawFullBlockAreas(ctx, W, H, view, stage) && stage.hudCtx) {
+      const blocks = !intro && !appearance.reduced && appearance.opacity > 0 && this.drawFullBlockAreas(ctx, W, H, view, stage)
+      if (this.effects && stage.gl && !intro) {
+        if (this.levelEffects?.draw(stage, this.effects, view.clock, blocks, appearance.opacity) && stage.hudCtx) overlay = stage.hudCtx
+      }
+      if (blocks && stage.hudCtx) {
         overlay = stage.hudCtx
         overlay.save()
         overlay.globalAlpha = BLOCK_HUD_OVERLAY_ALPHA
@@ -168,15 +189,15 @@ export class GameRenderer {
     ) ?? false
   }
 
-  private drawBlockAreas(ctx: CanvasRenderingContext2D, W: number, H: number, view: FrameView): void {
+  private drawBlockAreas(ctx: CanvasRenderingContext2D, W: number, H: number, view: FrameView, opacity: number): void {
     const areas = view.scene.blockAreas
     if (!areas.length) return
     const active = areas.filter(area => area.active)
     if (active.length === areas.length) {
-      this.drawBlockAreaMask(ctx, W, H, active, 0.5632)
+      this.drawBlockAreaMask(ctx, W, H, active, 0.5632 * opacity)
     } else {
-      this.drawBlockAreaMask(ctx, W, H, areas, 0.16)
-      if (active.length) this.drawBlockAreaMask(ctx, W, H, active, 0.48)
+      this.drawBlockAreaMask(ctx, W, H, areas, 0.16 * opacity)
+      if (active.length) this.drawBlockAreaMask(ctx, W, H, active, 0.48 * opacity)
     }
   }
 
@@ -280,9 +301,53 @@ export class GameRenderer {
     return dx * dx + dy * dy <= button.radius * button.radius
   }
 
+  private drawChapterBackdrop(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, fx: LocalEffects) {
+    const value = (name: string) => fx.tracks[name] ? sampleTrack(fx.tracks[name], t) : 0
+    ctx.save()
+    ctx.fillStyle = `rgba(0,0,0,${value('blackMaskOpacity')})`
+    ctx.fillRect(0, 0, w, h)
+    const edge = value('edgePosY')
+    if (edge > -550 && fx.tracks.edgePosY) {
+      const y = h * (.5 - edge / 1080)
+      const glow = ctx.createLinearGradient(0, y - h * .12, 0, y + h * .12)
+      glow.addColorStop(0, 'transparent')
+      glow.addColorStop(.5, 'rgba(175,215,255,.85)')
+      glow.addColorStop(1, 'transparent')
+      ctx.fillStyle = glow
+      ctx.globalAlpha = fx.tracks.edgeAlpha ? value('edgeAlpha') : 1
+      ctx.fillRect(0, y - h * .12, w, h * .24)
+    }
+    const flash = fx.hud?.explosion
+    const stop = fx.hud?.stop ?? (flash ?? 0) + 16
+    if (flash && t >= flash && t < stop) {
+      const age = t - flash
+      ctx.globalCompositeOperation = 'lighter'
+      ctx.translate(w / 2, h / 2)
+      ctx.fillStyle = `rgba(217,241,255,${Math.exp(-age * 3)})`
+      ctx.fillRect(-w / 2, -h / 2, w, h)
+      for (let i = 0; i < 220; i++) {
+        const a = i * 2.39996
+        const r = h * ((age * (.09 + .16 * (i % 13) / 13) + (i % 17) / 75) % 1)
+        const size = h * (.002 + .001 * (i % 7))
+        ctx.fillStyle = i % 2 ? '#a0dfff' : '#fff5c5'
+        ctx.globalAlpha = (.55 + .4 * Math.sin(i + age * 3)) * Math.min(1, (stop - t) / 2)
+        ctx.fillRect(Math.cos(a) * r, Math.sin(a) * r, size, size)
+      }
+    }
+    ctx.restore()
+  }
+
+  private prepareEffects(stage: CanvasStage) {
+    if (!this.effects || !stage.gl) return undefined
+    if (this.levelEffects === undefined) this.levelEffects = LevelEffects.create(stage.gl)
+    this.levelEffects?.prepare(this.effects)
+    return this.levelEffects?.hasLocal(this.effects) ? this.effects.local : undefined
+  }
+
   /** 未载入谱面时的静态画面 */
   drawStageBackground(stage: CanvasStage): void {
-    this.drawBackground(stage.layerCtx, stage.width, stage.height)
+    const local = this.effects?.local?.scene ? this.prepareEffects(stage) : undefined
+    this.drawBackground(stage.layerCtx, stage.width, stage.height, local?.scene?.showIllustration !== false)
   }
 
   /**
@@ -326,7 +391,12 @@ export class GameRenderer {
     }
   }
 
-  private drawBackground(ctx: CanvasRenderingContext2D, W: number, H: number): void {
+  private drawBackground(ctx: CanvasRenderingContext2D, W: number, H: number, showArt = true): void {
+    if (!showArt) {
+      ctx.fillStyle = '#000'
+      ctx.fillRect(0, 0, W, H)
+      return
+    }
     const key = `${W}x${H}`
     if (!this.gradient || this.gradientKey !== key) {
       const gradient = ctx.createLinearGradient(0, 0, W * 0.35, H)
@@ -774,6 +844,17 @@ export class GameRenderer {
 
   private drawHud(ctx: CanvasRenderingContext2D, W: number, H: number, view: FrameView): void {
     const L = H / LAYOUT.lineUnitDivisor
+    const local = this.levelEffects?.hasLocal(this.effects) ? this.effects?.local : undefined
+    const hud = local?.hud
+    const cornersHidden = hud && view.clock >= hud.closeCornerUITime && !view.paused
+    if (local && !view.paused && (!hud || view.clock >= hud.closeAllUITime)) {
+      // Keep the pause hit target usable even while the chart hides the HUD.
+      ctx.save()
+      ctx.globalAlpha = 0
+      this.drawPauseButton(ctx, L, view)
+      ctx.restore()
+      return
+    }
     const stats = view.stats
     const enter = 1 - easeOutSine(view.introTime / TIMING.intro)
     const exit = easeInSine(view.outroTime / TIMING.outroHud)
@@ -784,6 +865,7 @@ export class GameRenderer {
     // ── 顶部：分数 / 准确率（右上）与连击（中央）
     ctx.save()
     ctx.translate(0, slide)
+    if (cornersHidden) ctx.globalAlpha = 0
     ctx.textAlign = 'right'
     ctx.fillStyle = COLORS.hud
     ctx.font = `500 ${0.95 * L}px ${FONT_STACK}`
@@ -793,7 +875,18 @@ export class GameRenderer {
     ctx.font = `500 ${0.51 * L}px ${FONT_STACK}`
     ctx.fillText(`${(stats.accuracy * 100).toFixed(2)}%`, W - 0.78 * L, 2.02 * L)
 
-    if (stats.combo > 2) {
+    if (cornersHidden) ctx.globalAlpha = 1
+    const countdown = hud?.openCountDownTime !== undefined && view.clock >= hud.openCountDownTime
+      && view.clock < hud.closeAllUITime && local?.tracks.countDownTime
+    if (countdown) {
+      const ticks = Math.max(0, Math.round(sampleTrack(countdown, view.clock) * 100))
+      ctx.textAlign = 'center'
+      ctx.fillStyle = '#fff'
+      ctx.font = `500 ${1.32 * L}px ${FONT_STACK}`
+      ctx.fillText(String(Math.floor(ticks / 100)).padStart(2, '0') + ':' + String(ticks % 100).padStart(2, '0'), W / 2, 1.42 * L)
+      ctx.font = `500 ${.45 * L}px ${FONT_STACK}`
+      ctx.fillText('COUNTDOWN', W / 2, 1.96 * L)
+    } else if (stats.combo > 2) {
       ctx.textAlign = 'center'
       ctx.fillStyle = COLORS.hud
       ctx.font = `500 ${1.32 * L}px ${FONT_STACK}`
@@ -805,8 +898,10 @@ export class GameRenderer {
     }
 
     // ── 左上：暂停按钮（点一次亮圈 1.6s，圈还在时再点一次才暂停）
+    if (cornersHidden) ctx.globalAlpha = 0
     this.drawPauseButton(ctx, L, view)
     ctx.restore()
+    if (cornersHidden) return
 
     // ── 底部：曲名（左）/ 难度（右）
     ctx.save()

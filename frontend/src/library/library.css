@@ -272,3 +272,19 @@
     display: none;
   }
 }
+
+.lib__effects {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.lib__effects input {
+  margin: 0;
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent);
+}

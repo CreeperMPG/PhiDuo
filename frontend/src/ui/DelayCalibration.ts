@@ -54,17 +54,16 @@ export class DelayCalibration {
     const start = this.dialog.querySelector<HTMLButtonElement>('[data-start]')!
     const confirm = this.dialog.querySelector<HTMLButtonElement>('[data-confirm]')!
     this.dialog.querySelector('[data-cancel]')!.addEventListener('click', () => this.dialog.close())
-    let measure: ((position: number) => void) | null = null
-    let pressed = false
+    let measure: ((time: number) => void) | null = null
     let result = 0
     const outputs = this.dialog.querySelectorAll('output')
     stage.addEventListener('pointerdown', event => {
       if (event.pointerType === 'mouse' && event.button !== 0) return
       event.preventDefault()
-      if (measure) pressed = true
+      measure?.(event.timeStamp)
     })
     stage.addEventListener('click', event => {
-      if (event.detail === 0 && measure) pressed = true
+      if (event.detail === 0) measure?.(event.timeStamp)
     })
     confirm.addEventListener('click', () => {
       if (confirm.hidden || confirm.disabled) return
@@ -74,7 +73,6 @@ export class DelayCalibration {
     start.addEventListener('click', async () => {
       this.stop()
       const run = this.run
-      pressed = false
       start.disabled = true
       confirm.hidden = true
       status.textContent = music ? '正在加载校准音频…' : '准备开始…'
@@ -105,8 +103,8 @@ export class DelayCalibration {
       let sampled = false
       let cycle = 1
       const cycleLength = MUSIC_CYCLE_MS
-      const position = (now: number) => {
-        const clock = audio ? audio.currentTime * 1000 : now - visualStart
+      const position = (now: number, queueMs = 0) => {
+        const clock = (audio ? audio.currentTime * 1000 : now - visualStart) - queueMs
         const currentCycle = Math.floor(clock / cycleLength) + 1
         if (currentCycle !== cycle) {
           sampled = false
@@ -146,7 +144,11 @@ export class DelayCalibration {
 
       audio?.addEventListener('ended', finish, { once: true })
       status.textContent = audio ? '第 1 / 4 轮，请点击第三拍' : '等待第 1 次点击'
-      measure = current => {
+      measure = time => {
+        if (this.run !== run) return
+        const now = performance.now()
+        const queueMs = time > 0 && time <= now && now - time < 1000 ? now - time : 0
+        const current = position(now, queueMs)
         const error = current - target
         if (sampled || cycle > TRIALS || Math.abs(error) > HIT_WINDOW) return
         const value = music ? error + judgeDelay : -error
@@ -166,12 +168,6 @@ export class DelayCalibration {
         if (!audio && cycle > TRIALS) {
           finish()
           return
-        }
-        // Gameplay also collects pointer-down state once per animation frame.
-        if (pressed) {
-          pressed = false
-          measure?.(current)
-          if (this.run !== run) return
         }
         const remaining = target - current
         const travelTime = music ? FALL_TIME : target

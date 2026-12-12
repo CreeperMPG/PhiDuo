@@ -74,7 +74,8 @@ export class CanvasStage {
     canvas.draggable = false
     const layer = document.createElement('canvas')
 
-    const gl = canvas.getContext('webgl', { alpha: true, antialias: false, depth: false, stencil: false })
+    const attributes: WebGLContextAttributes = { alpha: true, antialias: false, depth: false, stencil: false }
+    const gl = canvas.getContext('webgl2', attributes) ?? canvas.getContext('webgl', attributes)
     const ctx = gl ? null : canvas.getContext('2d')
     const layerCtx = layer.getContext('2d')
     if ((!gl && !ctx) || !layerCtx) throw new Error('当前环境不支持 Canvas 2D')

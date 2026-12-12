@@ -12,9 +12,6 @@ const URLS: Record<SfxKind, string> = {
 type ResultTrack = 'EZ' | 'HD' | 'IN' | 'AT'
 const RESULT_FADE_SECONDS = 0.35
 
-/** 同一帧内重复触发同一音效的去重窗口（秒）。60fps 一帧 ≈ 16.7ms，取 8ms 只吃掉同帧重复 */
-const DEDUP_WINDOW = 0.008
-
 /**
  * 打击音效。AudioContext 必须在用户手势后创建，
  * 因此由“开始”按钮触发 unlock()；加载失败时静默降级。
@@ -25,7 +22,8 @@ export class Sfx {
   /** 打击音专用总线：受「打击音效大小」设置控制（暂停音不跟着变） */
   private hitBus: GainNode | null = null
   private readonly buffers = new Map<SfxKind, AudioBuffer>()
-  private readonly lastPlayed = new Map<SfxKind, number>()
+  private readonly offsets = new Map<SfxKind, number>()
+  private readonly pendingHits = new Map<AudioBufferSourceNode, number>()
   private readonly resultTracks = new Map<ResultTrack, Promise<AudioBuffer | null>>()
   private resultLoop: { source: AudioBufferSourceNode; gain: GainNode } | null = null
   private resultRequest = 0
@@ -69,7 +67,8 @@ export class Sfx {
       }
       const Ctor = window.AudioContext
       if (!Ctor) return
-      const ctx = new Ctor()
+      const ctx = new Ctor({ latencyHint: 'interactive' })
+      if (ctx.state === 'suspended') void ctx.resume().catch(() => {})
       this.ctx = ctx
 
       const hitBus = ctx.createGain()
@@ -138,7 +137,24 @@ export class Sfx {
     await Promise.all(
       (Object.keys(URLS) as SfxKind[]).map(async (kind) => {
         const buffer = await this.decode(ctx, URLS[kind])
-        if (buffer) this.buffers.set(kind, buffer)
+        if (!buffer) return
+        this.buffers.set(kind, buffer)
+        if (kind === 'tap' || kind === 'drag' || kind === 'flick') {
+          // 只跳过起音前的弱信号，保留 0.5ms 余量。更换素材后按实际采样率重算。
+          let onset = Math.min(buffer.length, Math.floor(buffer.sampleRate * 0.012))
+          for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+            const pcm = buffer.getChannelData(channel)
+            for (let i = 0; i < onset; i++) {
+              if (Math.abs(pcm[i]) >= 0.01) {
+                onset = i
+                break
+              }
+            }
+          }
+          if (onset < Math.floor(buffer.sampleRate * 0.012) && onset < buffer.length) {
+            this.offsets.set(kind, Math.max(0, onset / buffer.sampleRate - 0.0005))
+          }
+        }
       }),
     ).catch(() => undefined)
   }
@@ -202,30 +218,35 @@ export class Sfx {
     loop.source.stop(end)
   }
 
-  play(kind: SfxKind): void {
-    if (this.muted) return
+  cancelPendingHits(): void {
+    if (!this.ctx) return
+    const now = this.ctx.currentTime
+    for (const [source, when] of this.pendingHits) {
+      if (when > now) source.stop()
+      this.pendingHits.delete(source)
+    }
+  }
+
+  play(kind: SfxKind, delay = 0): boolean {
     const ctx = this.ctx
     const buffer = this.buffers.get(kind)
-    if (!ctx || !this.hitBus || !buffer) return
-
-    // 上下文被挂起时（切后台、iOS 中断）先恢复，这一声直接跳过，
-    // 否则声源会在挂起的时间轴上排队，恢复时一起炸开。
+    if (this.muted || !ctx || !this.hitBus || !buffer) return false
     if (ctx.state !== 'running') {
-      void ctx.resume()
-      return
+      void ctx.resume().catch(() => {})
+      return false
     }
 
-    // 同一帧里多个音符命中会重复触发同一个样本：
-    // 叠加会削顶失真，错开一两毫秒又会相位干涉（听起来忽大忽小），所以去重。
-    const now = ctx.currentTime
-    const last = this.lastPlayed.get(kind) ?? -Infinity
-    if (now - last < DEDUP_WINDOW) return
-    this.lastPlayed.set(kind, now)
-
+    const when = ctx.currentTime + Math.max(0, delay)
     const source = ctx.createBufferSource()
     source.buffer = buffer
     const gameplay = kind === 'tap' || kind === 'drag' || kind === 'flick'
     source.connect(gameplay ? this.hitBus : ctx.destination)
-    source.start()
+    source.onended = () => {
+      this.pendingHits.delete(source)
+      source.disconnect()
+    }
+    source.start(when, this.offsets.get(kind) ?? 0)
+    if (delay > 0) this.pendingHits.set(source, when)
+    return true
   }
 }

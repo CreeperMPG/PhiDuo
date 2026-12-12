@@ -1,8 +1,8 @@
 import { TIMING } from '../core/constants.ts'
 import { isBlockedByAreas } from '../core/blockArea.ts'
 import { AutoplaySampler, JudgementSystem, createFrameSamples, resetFrameSamples } from '../core/judge.ts'
-import type { JudgeResult } from '../core/judge.ts'
-import { Scene } from '../core/scene.ts'
+import type { JudgeResult, JudgeSample } from '../core/judge.ts'
+import { Scene, type NoteState } from '../core/scene.ts'
 import { Stats } from '../core/stats.ts'
 import type { Chart } from '../core/types.ts'
 import type { CanvasStage } from '../render/CanvasStage.ts'
@@ -34,11 +34,16 @@ export class Player {
   private readonly judge: JudgementSystem
   private readonly sampler = new AutoplaySampler()
   private readonly samples = createFrameSamples()
-  private readonly contactSamples = { taps: [], moves: [], contacts: this.samples.contacts }
   private readonly results: JudgeResult[] = []
 
   /** true = 自动演示；false = 游玩模式，样本来自真实指针 */
-  autoplay = true
+  private auto = true
+  get autoplay(): boolean { return this.auto }
+  set autoplay(value: boolean) {
+    if (this.auto === value) return
+    this.cancelScheduledHits()
+    this.auto = value
+  }
   /** 暂停中（谱面钟冻结，仍继续绘制） */
   paused = false
 
@@ -70,7 +75,7 @@ export class Player {
   /** 已判定到的谱面钟（子步推进用） */
   private judgedClock = 0
   private fps = 60
-  /** 自动演示的音效预排游标（按输出延迟提前触发） */
+  private readonly scheduledHits = new Set<NoteState>()
   private sfxCursor = 0
   /** 恢复倒计时剩余秒数（0 = 没有倒计时） */
   private resumeCountdown = 0
@@ -113,6 +118,27 @@ export class Player {
     if (this.state === next) return
     this.state = next
     this.onStateChange?.(this)
+  }
+
+  press(sample: JudgeSample, time: number): boolean {
+    if (!this.running || this.autoplay || this.paused || this.state !== 'playing'
+      || this.resumeTarget !== null || this.resumeCountdown > 0) return false
+
+    // 正延迟已由输入队列等待，负延迟沿用判定钟偏移。扣除事件排队时间，
+    // 不再把等到下一帧的时间算作玩家的 Late。
+    const now = performance.now()
+    const bgm = this.bgm
+    const hasClock = bgm && this.bgmStarted && !bgm.ended && !bgm.seeking
+      && bgm.readyState >= 2 && this.audioEndedClock < 0
+    const queueTime = time > 0 && time <= now && now - time < 1000 ? now - time : 0
+    const clock = hasClock
+      ? bgm.currentTime - this.delaySeconds - this.chart.offset
+      : this.clock + (now - this.lastNow) / 1000 * this.playbackSpeed
+    const at = clock + (Math.min(0, this.judgeDelaySeconds) - queueTime / 1000) * this.playbackSpeed
+    this.results.length = 0
+    this.judge.press(this.scene, at, sample, this.stats, this.results)
+    if (this.results.length) this.consumeResults(now)
+    return true
   }
 
   blocksPointer(x: number, y: number): boolean {
@@ -195,6 +221,7 @@ export class Player {
   setJudgeDelayMs(delayMs: number): void {
     const seconds = delayMs / 1000
     if (seconds === this.judgeDelaySeconds) return
+    this.cancelScheduledHits()
     this.judgeDelaySeconds = seconds
     if (this.input) {
       this.input.reset()
@@ -315,6 +342,7 @@ export class Player {
 
   /** 停止主循环；同时暂停 BGM（退出/换谱/重开都不能让音乐继续放） */
   stop(): void {
+    this.cancelScheduledHits()
     this.running = false
     if (this.raf !== 0) cancelAnimationFrame(this.raf)
     this.raf = 0
@@ -325,6 +353,7 @@ export class Player {
   /** 暂停：谱面钟冻结，画面继续绘制（便于显示暂停遮罩） */
   pause(): void {
     if (this.paused || this.state === 'ended') return
+    this.cancelScheduledHits()
     this.paused = true
     if (this.judgeDelaySeconds > 0) this.input?.reset()
     this.pausedAt = performance.now()
@@ -522,7 +551,7 @@ export class Player {
       this.resumeTarget = null
     }
 
-    // 判定按固定时间步长推进：掉帧（一帧跨了上百毫秒）时拆成多个子步，
+    // 自动播放按固定时间步长推进：掉帧（一帧跨了上百毫秒）时拆成多个子步，
     // 保证每个音符最多只差 1/120 秒被判到。
     // 否则自动演示会因单帧跨度过大而把音符判成 Good / Miss。
     // A negative input offset uses an earlier chart time. Keep the
@@ -531,11 +560,11 @@ export class Player {
     const outroElapsed = this.state === 'outro' ? elapsed - this.outbreakAt : 0
     const judgeTarget = Math.min(target, target + (advance + outroElapsed) * this.playbackSpeed)
     const span = judgeTarget - this.judgedClock
-    const steps = Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(Math.abs(span) / (SUBSTEP * this.playbackSpeed))))
+    const steps = !this.autoplay ? 1 : Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(Math.abs(span) / (SUBSTEP * this.playbackSpeed))))
     const stepSeconds = span / steps
     if (!this.autoplay) {
       resetFrameSamples(this.samples)
-      this.input?.collect(this.samples)
+      this.input?.collect(this.samples, now, performance.now())
     }
     this.bgmFilter?.setBlocked(this.state === 'playing' && !this.autoplay && (this.input?.hasBlockedTouch ?? false))
     for (let i = 1; i <= steps; i++) {
@@ -543,19 +572,16 @@ export class Player {
       this.scene.evaluate(c)
       if (this.autoplay) {
         resetFrameSamples(this.samples)
-        // 自动演示：先按输出延迟把这一小段内的打击音排进去，
-        // 这样声音经过设备缓冲后正好落在判定时刻（否则听起来会晚几十毫秒）
-        this.preScheduleSfx(c)
         // 自动演示：每个子步都合成一次输入样本
         const lead = Math.min(0.04, Math.max(0.004, Math.abs(stepSeconds) * 0.5))
         this.sampler.collect(this.scene, c, lead, this.samples)
       }
       this.results.length = 0
-      // 按住状态贯穿本帧，单次点击和滑动仅交给最后一个子步。
-      const samples = !this.autoplay && i < steps ? this.contactSamples : this.samples
-      this.judge.update(this.scene, c, this.stats, this.results, samples)
+      // 手动输入每个画面帧匹配、评分一次，只有自动演示使用子步。
+      this.judge.update(this.scene, c, this.stats, this.results, this.samples)
       if (this.results.length > 0) this.consumeResults(now)
     }
+    this.scheduleHits(judgeTarget)
     this.judgedClock = judgeTarget
     if (judgeTarget !== target) this.scene.evaluate(target, false)
 
@@ -563,31 +589,38 @@ export class Player {
     this.pruneParticles(now)
   }
 
-  /**
-   * 自动演示的音效预排：提前 `latency` 秒触发，抵消 AudioContext 的输出缓冲。
-   * 只处理还没结算的音符；每颗音符只会响一次。
-   */
-  private preScheduleSfx(c: number): void {
+  private cancelScheduledHits(): void {
+    this.sfx?.cancelPendingHits()
+    this.scheduledHits.clear()
+  }
+
+  // 手动只预排已经锁定的 Drag/Flick，不预测点击。额外预留约两帧给音频线程精确定时。
+  private scheduleHits(clock: number): void {
     if (!this.sfx) return
-    const lead = this.sfx.latency * this.playbackSpeed
-    if (lead <= 0) return
+    const latency = this.sfx.latency
     const notes = this.scene.notes
-    while (this.sfxCursor < notes.length) {
-      const note = notes[this.sfxCursor]
-      if (note.settled) {
-        this.sfxCursor++
-        continue
-      }
-      if (note.time - c > lead) break
-      this.sfxCursor++
-      this.sfx.play(note.kind === 'drag' ? 'drag' : note.kind === 'flick' ? 'flick' : 'tap')
+    while (this.sfxCursor < notes.length && notes[this.sfxCursor].time < clock) this.sfxCursor++
+    for (let i = this.sfxCursor; i < notes.length; i++) {
+      const note = notes[i]
+      const delay = (note.time - clock) / this.playbackSpeed - latency
+      if (delay > 2 / 60) break
+      if (note.settled || note.holding || this.scheduledHits.has(note)) continue
+      if (!this.autoplay && !note.locked) continue
+      const kind = note.kind === 'hold' ? 'tap' : note.kind
+      if (this.sfx.play(kind, delay)) this.scheduledHits.add(note)
     }
   }
 
   private consumeResults(now: number): void {
     for (const result of this.results) {
+      const scheduled = this.scheduledHits.delete(result.note)
       // Bad / Miss 既没有命中特效，也没有打击音效（只有真正击中 P/G 才有声音）
       if (result.grade === 'bad' || result.grade === 'miss') continue
+
+      // 判定成功立即提交音频，随后再分配特效和粒子。
+      if (!scheduled && !result.pulse && (result.note.kind !== 'hold' || result.head)) {
+        this.sfx?.play(result.note.kind === 'hold' ? 'tap' : result.note.kind)
+      }
 
       const tint = result.grade === 'perfect' ? 'perfect' : 'good'
       if (this.fx.length >= MAX_FX) this.fx.shift()
@@ -602,20 +635,6 @@ export class Player {
 
       // 所有命中特效（含 Hold 按住脉冲）走同一套渲染：默认都带粒子
       this.spawnParticles(result.x, result.y, tint, now)
-
-      // 脉冲只有特效+粒子，不出声；尾判只结算也不补音
-      if (result.pulse) continue
-
-      // 自动演示的音效已经在 preScheduleSfx 里按输出延迟提前排过了（拿不到音频
-      // 上下文 / 延迟时退回这里正常触发），这里不再补
-      if (this.sfx && (!this.autoplay || this.sfx.latency <= 0)) {
-        // Hold 的尾判只是结算，不再补一次打击音（头判已经响过）
-        const tailOnly = result.note.kind === 'hold' && !result.head
-        if (!tailOnly) {
-          const kind = result.note.kind === 'drag' ? 'drag' : result.note.kind === 'flick' ? 'flick' : 'tap'
-          this.sfx.play(kind)
-        }
-      }
     }
   }
 

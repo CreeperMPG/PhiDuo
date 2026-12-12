@@ -1,3 +1,4 @@
+import { ScreenAwake } from './screenAwake.ts'
 import './style.css'
 import { parsePhigrosChart } from './core/phigros.ts'
 import type { Chart } from './core/types.ts'
@@ -89,6 +90,7 @@ const settingsButton = document.querySelector<HTMLButtonElement>('#settings')!
 const rotateBoardButton = document.querySelector<HTMLButtonElement>('#rotate-board')!
 
 const stage = new CanvasStage(stageEl)
+const screenAwake = new ScreenAwake(stageEl)
 const resultScreen = new ResultScreen(stageEl, () => {
   sfx.play('resultAction')
   void startPlayback()
@@ -108,6 +110,7 @@ const input = new PointerInput(stage, stage.canvas, (x, y) => player?.blocksPoin
 
 let chart: Chart | null = null
 let player: Player | null = null
+input.onPress = (sample, time) => player?.press(sample, time) ?? false
 let autoplayRun: { player: Player; startedOn: boolean } | null = null
 let playbackRequest = 0
 /** 从谱面库带过来的媒体；重开和结算时沿用。 */
@@ -196,6 +199,7 @@ const importDialog = new ImportDialog(document.body, async (next, media) => {
     releaseImportedMedia()
     importedMedia = media
     pendingMedia = media
+    renderer.effects = undefined
     chart = next
     await startPlayback()
   } finally {
@@ -204,6 +208,7 @@ const importDialog = new ImportDialog(document.body, async (next, media) => {
 }, prepareAutoFullscreen)
 
 const library = new Library({
+  supportsLocalEffects: typeof WebGL2RenderingContext !== 'undefined' && stage.gl instanceof WebGL2RenderingContext,
   onImport: () => importDialog.open(),
   onPreparePlay: prepareAutoFullscreen,
   onPlay: async (request) => {
@@ -213,6 +218,7 @@ const library = new Library({
     if (requestId !== playbackRequest || !request.isCurrent()) return
     releaseImportedMedia()
     pendingMedia = { audioUrl: request.audioUrl, illustrationUrl: request.illustrationUrl }
+    renderer.effects = request.effects
     chart = { ...next, difficulty: request.difficulty, difficultyLabel: `${request.difficulty} Lv.${request.levelText}` }
     await startPlayback()
   },
@@ -262,6 +268,7 @@ function syncRotateButton(): void {
 
 function updatePauseUi(): void {
   const paused = player?.paused ?? false
+  screenAwake.setActive(!!player && !paused && player.playState !== 'ended')
   pauseMenu.hidden = !paused
   if (paused) renderer.clearPauseArm()
   syncRotateButton()
@@ -282,6 +289,7 @@ function pauseIfPlaying(): void {
 }
 
 function disposePlayer(): void {
+  screenAwake.setActive(false)
   sfx.stopResultMusic()
   player?.stop()
   player?.setAudio(null)
@@ -408,8 +416,8 @@ stage.canvas.addEventListener('pointerdown', (event) => {
   // 游玩中：先点一下亮圈（1.6s），圈还在时再点一次才真正暂停
   if (!renderer.pauseButtonAt(point.x, point.y)) return
   event.preventDefault()
-  // 别让这次按下变成判定样本（PointerInput 监听在父节点上）
-  event.stopPropagation()
+  // 在捕获阶段拦截暂停键，避免同一 canvas 上的即时判定收到这次落指。
+  event.stopImmediatePropagation()
   void sfx.unlock()
   if (renderer.pauseArmed) {
     renderer.clearPauseArm()
@@ -418,7 +426,7 @@ stage.canvas.addEventListener('pointerdown', (event) => {
   } else {
     renderer.armPause(PAUSE_ARM_MS)
   }
-})
+}, { capture: true })
 
 stage.onResize = () => {
   renderer.invalidate()

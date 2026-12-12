@@ -374,3 +374,14 @@ body {
 .pause-menu__fullscreen[aria-pressed='true'] .fullscreen-enter {
   display: none;
 }
+
+/* 无声低帧率视频只在缺少 Wake Lock 的浏览器创建，放在游戏画布背后。 */
+.stage__wake-video {
+  position: absolute;
+  left: var(--game-view-left, 0px);
+  top: var(--game-view-top, 0px);
+  width: var(--game-view-width, 100%);
+  height: var(--game-view-height, 100%);
+  border-radius: 12px;
+  pointer-events: none;
+}
