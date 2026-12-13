@@ -11,7 +11,6 @@ export class ImportDialog {
   private readonly submitButton: HTMLButtonElement
   private readonly message: HTMLElement
   private readonly onImport: (chart: Chart, media: PezMedia) => Promise<void>
-  private readonly onPreparePlay?: () => (() => void) | undefined
   private selection: { text: string; buffer?: ArrayBuffer } | null = null
   private embedded: PezInfo = {}
   private revision = 0
@@ -20,10 +19,8 @@ export class ImportDialog {
   constructor(
     parent: HTMLElement,
     onImport: (chart: Chart, media: PezMedia) => Promise<void>,
-    onPreparePlay?: () => (() => void) | undefined,
   ) {
     this.onImport = onImport
-    this.onPreparePlay = onPreparePlay
     this.root = document.createElement('dialog')
     this.root.className = 'import-dialog set__panel'
     this.root.setAttribute('aria-labelledby', 'import-title')
@@ -180,7 +177,6 @@ export class ImportDialog {
     this.submitting = true
     this.submitButton.disabled = true
     this.setMessage('正在准备游玩…')
-    let finishPreparation: (() => void) | undefined
     try {
       const chart = parsePhigrosChart(JSON.parse(text), title)
       chart.difficulty = difficulty
@@ -188,7 +184,6 @@ export class ImportDialog {
       chart.artist = this.input('artist').value.trim() || undefined
       chart.charter = this.input('charter').value.trim() || undefined
       chart.illustrator = this.input('illustrator').value.trim() || undefined
-      finishPreparation = this.onPreparePlay?.()
       const media: PezMedia = buffer ? await extractPezMedia(buffer, {
         song: audio ? undefined : this.embedded.song,
         picture: cover ? undefined : this.embedded.picture,
@@ -205,7 +200,6 @@ export class ImportDialog {
       if (!this.root.open) this.root.showModal()
       this.showError(error)
     } finally {
-      finishPreparation?.()
       this.submitting = false
       this.submitButton.disabled = !this.selection
     }

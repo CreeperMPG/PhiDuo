@@ -35,7 +35,6 @@ export interface LibraryOptions {
   manifestUrl?: string
   /** 选好谱面、按下「开始」时回调 */
   onPlay: (request: LibraryPlayRequest) => void | Promise<void>
-  onPreparePlay?: () => (() => void) | undefined
   onImport: () => void
 }
 
@@ -433,7 +432,10 @@ export class Library {
         <span>画师</span><b>${escapeHtml(illustrator)}</b>
       </div>
       ${matchEffects(this.effects.get(row.songId), row.difficulty, row.levelText) ? `
-        <label class="lib__effects"><input type="checkbox" data-effects />启用特殊效果</label>
+        ${row.songId === 'Retribution.nmyKryexe' ? `
+          <label class="lib__effects">特殊效果<select data-phase>
+            <option value="">关闭</option><option value="FirstPhase">毁灭线</option><option value="SecondPhase">重生线</option>
+          </select></label>` : '<label class="lib__effects"><input type="checkbox" data-effects />启用特殊效果</label>'}
       ` : ''}
       <div class="lib__actions">
         <button class="lib__btn" type="button" data-action="back">返回</button>
@@ -543,11 +545,11 @@ export class Library {
     playButton.disabled = true
     showProgress('准备谱面…')
     this.setHint('')
-    const finishPreparation = this.options.onPreparePlay?.()
     try {
       const chart = await this.loadChartText(row, showProgress)
       if (!isCurrent()) return
-      const effects = this.detailEl.querySelector<HTMLInputElement>('[data-effects]')?.checked
+      const phase = this.detailEl.querySelector<HTMLSelectElement>('[data-phase]')?.value
+      const effects = phase || this.detailEl.querySelector<HTMLInputElement>('[data-effects]')?.checked
         ? matchEffects(this.effects.get(row.songId), row.difficulty, row.levelText) : undefined
       if (effects?.localShader && !effects.local
         && this.options.supportsLocalEffects) {
@@ -563,7 +565,7 @@ export class Library {
       const packName = this.packs.find((pack) => pack.id === row.packId)?.name ?? row.packId
       showProgress('准备游玩…')
       await this.options.onPlay({
-        effects,
+        effects: effects && phase ? { ...effects, secondPhase: phase === 'SecondPhase' } : effects,
         chartText: chart.chartText,
         chartName: chart.chartName,
         title: row.title,
@@ -583,7 +585,6 @@ export class Library {
     } catch (error) {
       if (isCurrent()) this.setHint(`谱面读取失败：${describe(error)}`, true)
     } finally {
-      finishPreparation?.()
       playButton.disabled = false
       showProgress('开始')
     }

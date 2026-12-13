@@ -1,3 +1,4 @@
+import { Fireworks } from './Fireworks.ts'
 import { blockAppearance, sampleTrack, type EffectPack, type LocalEffects } from '../core/effectPack.ts'
 import { LevelEffects } from './LevelEffects.ts'
 import { DEFAULT_DIFFICULTY_LABEL, LAYOUT, TIMING } from '../core/constants.ts'
@@ -49,7 +50,10 @@ export interface FrameView {
   /** 播放开始后经过的秒数（开场动画用） */
   introTime: number
   /** 曲终后经过的秒数。 */
+  effectElapsed?: number
   outroTime: number
+  deathTime?: number
+  survival?: import('../game/LevelEvent.ts').LevelEvent
   /** 墙钟毫秒，用于特效动画 */
   realtime: number
   fx: readonly HitFx[]
@@ -142,14 +146,15 @@ export class GameRenderer {
       && !(local?.hideBackground !== undefined && view.clock >= local.hideBackground)
     this.drawBackground(ctx, W, H, showArt)
     if (view.finished) return
-    const mask = this.levelEffects?.backgroundMask(this.effects, view.clock)
+    const mask = view.survival?.backgroundShade ?? this.levelEffects?.backgroundMask(this.effects, view.clock)
     if (mask && !intro) {
       ctx.fillStyle = `rgba(0,0,0,${mask})`
       ctx.fillRect(0, 0, W, H)
     }
+    if (view.survival) this.drawSurvival(ctx, W, H, view.survival)
     if (local) this.levelEffects?.drawParticles(ctx, W, H, view.clock)
     const appearance = blockAppearance(local?.scene, this.weakenBlockArea || !stage.gl)
-    if (local?.hud && !intro) this.drawChapterBackdrop(ctx, W, H, view.clock, local)
+    if (local?.hud?.explosion !== undefined && !intro) this.drawChapterBackdrop(ctx, W, H, view.clock, local)
     let overlay = ctx
     if (view.outroTime < TIMING.outroHud) {
       if (!intro && appearance.reduced && appearance.opacity > 0) {
@@ -161,18 +166,39 @@ export class GameRenderer {
         this.drawHitFx(ctx, W, view)
         this.drawParticles(ctx, W, view)
       }
-      this.drawHud(ctx, W, H, view)
+      const foregroundHud = local?.scene?.foregroundHud && stage.hudCtx
+      if (!foregroundHud) this.drawHud(ctx, W, H, view)
       const blocks = !intro && !appearance.reduced && appearance.opacity > 0 && this.drawFullBlockAreas(ctx, W, H, view, stage)
       if (this.effects && stage.gl && !intro) {
-        if (this.levelEffects?.draw(stage, this.effects, view.clock, blocks, appearance.opacity) && stage.hudCtx) overlay = stage.hudCtx
+        if (this.levelEffects?.draw(stage, this.effects, view.clock, blocks, appearance.opacity, view.effectElapsed) && stage.hudCtx) overlay = stage.hudCtx
       }
-      if (blocks && stage.hudCtx) {
+      if (foregroundHud) {
+        overlay = foregroundHud
+        this.drawHud(overlay, W, H, view)
+      } else if (blocks && stage.hudCtx) {
         overlay = stage.hudCtx
         overlay.save()
         overlay.globalAlpha = BLOCK_HUD_OVERLAY_ALPHA
         this.drawHud(overlay, W, H, view)
         overlay.restore()
       }
+    }
+    if (view.survival?.flash) {
+      overlay.save()
+      overlay.fillStyle = `rgba(146,248,255,${view.survival.flash})`
+      overlay.fillRect(0, 0, W, H)
+      overlay.restore()
+    }
+    if (view.deathTime !== undefined) {
+      const age = view.deathTime
+      overlay.save()
+      overlay.fillStyle = '#ff1010'
+      overlay.globalAlpha = Math.min(1, age * 18) * Math.max(0, 1 - age / .85)
+      overlay.fillRect(0, 0, W, H)
+      overlay.fillStyle = '#000'
+      overlay.globalAlpha = Math.max(0, Math.min(1, (age - .12) / .88))
+      overlay.fillRect(0, 0, W, H)
+      overlay.restore()
     }
     if (view.paused) this.drawPaused(overlay, W, H)
     if (!view.paused && view.resumeCountdown > 0) this.drawResume(overlay, W, H, view)
@@ -269,7 +295,57 @@ export class GameRenderer {
     ctx.restore()
   }
 
-  /** 暂停遮罩 */
+  private drawSurvival(ctx: CanvasRenderingContext2D, w: number, h: number, gauge: NonNullable<FrameView['survival']>) {
+    if (gauge.progress <= 0 && !gauge.locked) return
+    const hp = gauge.displayed ** 2
+    const half = hp * w * (w/h >= 1.7778 ? 1.1115 : .96593 + .25882*h/w) / 2
+    // The source tile spans 1920 units across 27 repeats at 1080 units high.
+    // The mask is rotated, but its children are counter-rotated.
+    const pitch = 1920 / 27 * h / 1080
+    const offset = (gauge.stripes * h) % pitch
+    const p = gauge.progress
+    const color = gauge.locked ? '#40f3ff' : `rgb(${255*(1-p*(1-gauge.red))},${255*(1-p)},${255*(1-p)})`
+    ctx.save()
+    ctx.translate(w/2, h/2)
+    ctx.rotate(Math.PI/12)
+    const height = w+h
+    ctx.fillStyle = color
+    ctx.globalAlpha = gauge.locked ? .5 : .1 + .5*(1-hp)**2
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(-half,-height/2,2*half,height)
+    ctx.clip()
+    ctx.fillRect(-half,-height/2,2*half,height)
+    ctx.rotate(-Math.PI/12)
+    ctx.transform(1, 0, -Math.tan(Math.PI/12), 1, offset, 0)
+    ctx.fillStyle = '#000'
+    ctx.globalAlpha *= 128 / 255
+    const span = Math.ceil((w/2 + h*.15) / pitch) + 1
+    ctx.beginPath()
+    for (let i = -span; i <= span; i++) ctx.rect(i*pitch,-h/2,pitch/3,h)
+    ctx.fill()
+    ctx.restore()
+    for (const side of [-1,1]) {
+      const edge = side*half
+      const extent = side * 100 * h / 1080
+      const glow = ctx.createLinearGradient(edge,0,edge+extent,0)
+      glow.addColorStop(0,color)
+      glow.addColorStop(.5,'rgba(108,108,108,.76)')
+      glow.addColorStop(1,'transparent')
+      ctx.fillStyle = glow
+      ctx.globalAlpha = .3*Math.min(49*hp,1-hp)
+      ctx.fillRect(edge,-height/2,extent,height)
+    }
+    ctx.restore()
+    if (gauge.coverAlpha > 0) {
+      ctx.save()
+      ctx.globalAlpha = gauge.coverAlpha
+      ctx.fillStyle = '#000'
+      ctx.fillRect(0,0,w,h)
+      ctx.restore()
+    }
+  }
+
   private drawPaused(ctx: CanvasRenderingContext2D, W: number, H: number): void {
     ctx.save()
     ctx.fillStyle = 'rgba(4, 5, 12, 0.62)'
@@ -301,40 +377,13 @@ export class GameRenderer {
     return dx * dx + dy * dy <= button.radius * button.radius
   }
 
+  private fireworks?: Fireworks
+
   private drawChapterBackdrop(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, fx: LocalEffects) {
-    const value = (name: string) => fx.tracks[name] ? sampleTrack(fx.tracks[name], t) : 0
-    ctx.save()
-    ctx.fillStyle = `rgba(0,0,0,${value('blackMaskOpacity')})`
-    ctx.fillRect(0, 0, w, h)
-    const edge = value('edgePosY')
-    if (edge > -550 && fx.tracks.edgePosY) {
-      const y = h * (.5 - edge / 1080)
-      const glow = ctx.createLinearGradient(0, y - h * .12, 0, y + h * .12)
-      glow.addColorStop(0, 'transparent')
-      glow.addColorStop(.5, 'rgba(175,215,255,.85)')
-      glow.addColorStop(1, 'transparent')
-      ctx.fillStyle = glow
-      ctx.globalAlpha = fx.tracks.edgeAlpha ? value('edgeAlpha') : 1
-      ctx.fillRect(0, y - h * .12, w, h * .24)
-    }
-    const flash = fx.hud?.explosion
-    const stop = fx.hud?.stop ?? (flash ?? 0) + 16
-    if (flash && t >= flash && t < stop) {
-      const age = t - flash
-      ctx.globalCompositeOperation = 'lighter'
-      ctx.translate(w / 2, h / 2)
-      ctx.fillStyle = `rgba(217,241,255,${Math.exp(-age * 3)})`
-      ctx.fillRect(-w / 2, -h / 2, w, h)
-      for (let i = 0; i < 220; i++) {
-        const a = i * 2.39996
-        const r = h * ((age * (.09 + .16 * (i % 13) / 13) + (i % 17) / 75) % 1)
-        const size = h * (.002 + .001 * (i % 7))
-        ctx.fillStyle = i % 2 ? '#a0dfff' : '#fff5c5'
-        ctx.globalAlpha = (.55 + .4 * Math.sin(i + age * 3)) * Math.min(1, (stop - t) / 2)
-        ctx.fillRect(Math.cos(a) * r, Math.sin(a) * r, size, size)
-      }
-    }
-    ctx.restore()
+    const hud = fx.hud!
+    const flash = hud.explosion!
+    this.fireworks ??= new Fireworks()
+    this.fireworks.draw(ctx, w, h, t, hud.closeCornerUITime, flash, hud.stop ?? flash + 16)
   }
 
   private prepareEffects(stage: CanvasStage) {
@@ -846,14 +895,20 @@ export class GameRenderer {
     const L = H / LAYOUT.lineUnitDivisor
     const local = this.levelEffects?.hasLocal(this.effects) ? this.effects?.local : undefined
     const hud = local?.hud
-    const cornersHidden = hud && view.clock >= hud.closeCornerUITime && !view.paused
-    if (local && !view.paused && (!hud || view.clock >= hud.closeAllUITime)) {
+    const fireworks = hud?.explosion !== undefined
+    const hudAlpha = fireworks && !view.paused ? Math.max(0, Math.min(1, 1 - (view.clock - hud.closeCornerUITime) / .75)) : 1
+    const cornersHidden = !fireworks && hud && view.clock >= hud.closeCornerUITime && !view.paused
+    if (local && !view.survival && !view.paused && (hud ? view.clock >= hud.closeAllUITime : !local.scene?.foregroundHud)) {
       // Keep the pause hit target usable even while the chart hides the HUD.
       ctx.save()
       ctx.globalAlpha = 0
       this.drawPauseButton(ctx, L, view)
       ctx.restore()
       return
+    }
+    if (view.survival || fireworks) {
+      ctx.save()
+      ctx.globalAlpha *= view.survival?.uiAlpha ?? hudAlpha
     }
     const stats = view.stats
     const enter = 1 - easeOutSine(view.introTime / TIMING.intro)
@@ -879,11 +934,15 @@ export class GameRenderer {
     const countdown = hud?.openCountDownTime !== undefined && view.clock >= hud.openCountDownTime
       && view.clock < hud.closeAllUITime && local?.tracks.countDownTime
     if (countdown) {
-      const ticks = Math.max(0, Math.round(sampleTrack(countdown, view.clock) * 100))
+      const remaining = Math.max(0, sampleTrack(countdown, view.clock))
+      const label = remaining >= 10 ? '00:' + Math.floor(remaining)
+        : (Math.floor(remaining * 100) / 100).toFixed(2).padStart(5, '0')
       ctx.textAlign = 'center'
       ctx.fillStyle = '#fff'
+      ctx.fillRect(W / 2 - 2.18 * L, .18 * L, 4.36 * L, 2.05 * L)
+      ctx.fillStyle = '#121212'
       ctx.font = `500 ${1.32 * L}px ${FONT_STACK}`
-      ctx.fillText(String(Math.floor(ticks / 100)).padStart(2, '0') + ':' + String(ticks % 100).padStart(2, '0'), W / 2, 1.42 * L)
+      ctx.fillText(label, W / 2, 1.42 * L, 3.9 * L)
       ctx.font = `500 ${.45 * L}px ${FONT_STACK}`
       ctx.fillText('COUNTDOWN', W / 2, 1.96 * L)
     } else if (stats.combo > 2) {
@@ -901,7 +960,10 @@ export class GameRenderer {
     if (cornersHidden) ctx.globalAlpha = 0
     this.drawPauseButton(ctx, L, view)
     ctx.restore()
-    if (cornersHidden) return
+    if (cornersHidden) {
+      if (view.survival) ctx.restore()
+      return
+    }
 
     // ── 底部：曲名（左）/ 难度（右）
     ctx.save()
@@ -937,5 +999,6 @@ export class GameRenderer {
       bar.height * barScale,
     )
     ctx.restore()
+    if (view.survival || fireworks) ctx.restore()
   }
 }

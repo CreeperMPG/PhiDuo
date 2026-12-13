@@ -26,6 +26,10 @@ def timeline(path):
     docs = re.split(r'^--- .*$', path.read_text(encoding='utf-8'), flags=re.M)[1:]
     data = next(d for doc in docs if 'vignetteRadius:' in doc
                 if (d := yaml.safe_load(doc)['MonoBehaviour']))
+    return timeline_data(data)
+
+
+def timeline_data(data):
     tracks = {}
     for name, track in data.items():
         if not isinstance(track, dict) or not track.get('keys'):

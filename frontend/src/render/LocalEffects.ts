@@ -1,3 +1,4 @@
+import { configure, loadMap } from './ConfiguredPass.ts'
 import { sampleTrack, type LocalEffects } from '../core/effectPack.ts'
 import { compile } from './BlockAreaEffect.ts'
 
@@ -5,13 +6,22 @@ type GL = WebGL2RenderingContext
 const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
 const view = new Float32Array([.5, 0, 0, 0, 0, .5, 0, 0, 0, 0, 1, 0, .5, .5, 0, 1])
 
-function pass(gl: GL, [vs, fs]: [string, string], buffer: WebGLBuffer, grid = false) {
+function pass(gl: GL, [vs, fs]: [string, string], buffer: WebGLBuffer, grid = false, raw = false) {
+  if (grid && fs.includes('_BodyBrightness')) {
+    // The prefab rotates its edge quad clockwise by 90 degrees.
+    vs = vs.replace(/in_TEXCOORD0\.xy/g, 'vec2(1.0 - in_TEXCOORD0.y, in_TEXCOORD0.x)')
+    // Spread the brightest columns across adjacent texels before the camera bloom.
+    fs = fs.replace('texture(_MainTex, u_xlat0.xy).xz', `(
+      texture(_MainTex, u_xlat0.xy).xz * .52
+      + (texture(_MainTex, u_xlat0.xy + vec2(0., .004)).xz
+      + texture(_MainTex, u_xlat0.xy - vec2(0., .004)).xz) * .24)`)
+  }
   const program = gl.createProgram()!
   for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
     // Unity camera targets ignore output alpha. The browser composites it over Canvas 2D.
-    const source = !grid && type === gl.FRAGMENT_SHADER
-      ? src.replace('void main()', 'uniform highp float phiBrightness; void cameraPass()')
-        .replace('texture(_BlurTex, vs_TEXCOORD0.xy)', '(max(textureLod(_BlurTex, vs_TEXCOORD0.xy, 4.0) - 0.308, 0.0) * min(3.0, phiBrightness * 0.35))')
+    const source = !raw && !grid && type === gl.FRAGMENT_SHADER
+      ? src.replace('void main()', 'uniform highp float phiBrightness, phiThreshold, phiLod; void cameraPass()')
+        .replace('texture(_BlurTex, vs_TEXCOORD0.xy)', '(max(textureLod(_BlurTex, vs_TEXCOORD0.xy, phiLod) - phiThreshold, 0.0) * min(3.0, phiBrightness * 0.35))')
         + '\nvoid main(){ cameraPass(); SV_Target0.a = 1.; }'
       : src
     const shader = compile(gl, type, source)
@@ -67,6 +77,7 @@ function target(gl: GL) {
 export class LocalPipeline {
   private gl: GL
   readonly data: LocalEffects
+  private configured = new Map<string, ReturnType<typeof configure>>()
   private programs: Record<string, ReturnType<typeof pass>> = {}
   private maps: Record<string, WebGLTexture> = {}
   private buffers: ReturnType<typeof target>[]
@@ -82,6 +93,7 @@ export class LocalPipeline {
     const required: Record<string, string[]> = {
       lightband: ['bandWidth', 'bandSmoothness'],
       grid: ['gridOpacity'],
+      chapteredge: ['edgePosY'],
       framegrid: ['gridRadius','gridThickness','gridGlobalBrightness','gridBaseBrightness','gridSmoothness'],
       radialblur: ['radialBlurRadius','radialBlurDeform'],
       glitchdog: ['glitchDogScale', 'glitchMapBrightness', 'glitchMapContrast'],
@@ -91,9 +103,12 @@ export class LocalPipeline {
       exposure_saturate_contrast: ['exposure', 'saturate', 'contrast'],
       dimensionslash: Array.from({length: 5}, (_, i) => 'slash' + (i + 1) + 'Strength'),
     }
+    const custom = data.customPasses ?? {}
+    if (Object.keys(custom).some(name => Object.hasOwn(required, name) || ['noise','kaleido'].includes(name)))
+      throw Error('Custom pass conflicts with built-in name')
     if (!data.passes.length || data.passes.length > 16 || !Number.isFinite(data.start)
-      || data.passes.some(name => !Object.hasOwn(required, name)
-        || required[name].some(key => !data.tracks[data.bindings[key] ?? key]))
+      || data.passes.some(name => !Object.hasOwn(custom, name) && (!Object.hasOwn(required, name)
+        || required[name].some(key => !data.tracks[data.bindings[key] ?? key])))
       || Object.values(data.bindings).some(key => !data.tracks[key])
       || (data.passes.includes('dimensionslash') && data.cuts.length !== 5)
       || data.cuts.some(list => !list.length || list.some(c =>
@@ -105,9 +120,20 @@ export class LocalPipeline {
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 0, 3, -1, 2, 0, -1, 3, 0, 2]), gl.STATIC_DRAW)
     try {
+      const maps = new Map<string, WebGLTexture>()
+      for (const [key, spec] of Object.entries(data.textureSpecs ?? {}))
+        maps.set(key, loadMap(gl, spec, data.textures[key]))
       for (const name of data.passes) {
-        const variant = name === 'glitch' && !data.settings.glitch[13] ? 1 : 0
-        this.programs[name] = pass(gl, data.shaders[name][variant], buffer!, name === 'grid' || name === 'framegrid')
+        if (Object.hasOwn(custom, name)) {
+          const spec = custom[name]
+          const pair = data.shaders[spec.shader ?? name]?.[spec.variant ?? 0]
+          if (!pair || pair.length !== 2) throw Error('Missing shader: ' + name)
+          if (!this.configured.has(name))
+            this.configured.set(name, configure(gl, data, spec, pass(gl, pair, buffer!, false, true), maps))
+          continue
+        }
+        const variant = name === 'framegrid' || name === 'glitch' && !data.settings.glitch[13] ? 1 : 0
+        this.programs[name] = pass(gl, data.shaders[name][variant], buffer!, name === 'grid' || name === 'framegrid' || name === 'chapteredge')
         if (!data.settings[name]?.length) throw Error(name)
       }
       if (data.particles) {
@@ -122,16 +148,16 @@ export class LocalPipeline {
         this.cube.getContext('2d')!.putImageData(image, 0, 0)
       }
       if (data.kaleido) this.programs.kaleido = pass(gl, data.shaders.kaleido[0], buffer!)
-      if (data.tracks.vignetteNoiseBrightness) {
+      if (data.passes.includes('vignetteplus') && data.tracks.vignetteNoiseBrightness) {
         this.programs.noise = pass(gl, data.shaders.vignetteplus[1], buffer!)
         this.noise = target(gl)
       }
-      for (const [name, w, depth] of [['FrameBase', 128, 1], ['_Normal', 512, 1], ['_TransMap', 512, 1], ['grid', 256, 1], ['wire', 1024, 11], ['Glitch4in1', 512, 1], ['GlitchMap', 1024, 1], ['DisplaceMap', 512, 1]] as const) {
-        const owner = name === 'FrameBase' ? 'framegrid' : name === 'grid' ? 'grid' : name === 'Glitch4in1' ? 'glitch' : 'glitchdog'
+      for (const [name, w, depth] of [['Edge2', 1024, 1], ['Edge2_Blured', 1024, 1], ['FrameBase', 128, 1], ['_Normal', 512, 1], ['_TransMap', 512, 1], ['grid', 256, 1], ['wire', 1024, 11], ['Glitch4in1', 512, 1], ['GlitchMap', 1024, 1], ['DisplaceMap', 512, 1]] as const) {
+        const owner = name.startsWith('Edge2') ? 'chapteredge' : name === 'FrameBase' ? 'framegrid' : name === 'grid' ? 'grid' : name === 'Glitch4in1' ? 'glitch' : 'glitchdog'
         if (name.startsWith('_') ? !data.kaleido : !data.passes.includes(owner)) continue
         if (!data.textures[name]) throw Error('Missing texture: ' + name)
         const str = atob(data.textures[name])
-        const rgb = name === 'FrameBase' || name.startsWith('_') || name === 'Glitch4in1' || name === 'grid'
+        const rgb = name.startsWith('Edge2') || name === 'FrameBase' || name.startsWith('_') || name === 'Glitch4in1' || name === 'grid'
         if (str.length !== w * w * depth * (rgb ? 3 : 1)) throw Error(name)
         const bytes = new Uint8Array(str.length)
         for (let i = 0; i < bytes.length; i++) bytes[i] = str.charCodeAt(i)
@@ -149,6 +175,16 @@ export class LocalPipeline {
     }
   }
 
+  get identityColor() {
+    const { passes, tracks, bindings } = this.data
+    if (this.data.customPasses?.exposure_saturate_contrast || passes.length !== 1 || passes[0] !== 'exposure_saturate_contrast') return false
+    for (const key of ['exposure', 'contrast', 'saturate']) {
+      const track = tracks[bindings[key] ?? key]
+      if (track?.length !== 1 || track[0][1] !== 1) return false
+    }
+    return true
+  }
+
   // Reconstruct both emitters from chart time so a seek never leaves stale particles.
   drawParticles(ctx: CanvasRenderingContext2D, W: number, H: number, clock: number) {
     const local = this.data
@@ -162,17 +198,23 @@ export class LocalPipeline {
         for (let i = Math.max(0, count - Math.floor(emitter.rate * emitter.lifetime) + 1); i <= count; i++) {
           const age = elapsed - i / emitter.rate
           const seed = i * 71.41 + emitter.velocity * 124.8
-          const x = W * (.5 + .55 * Math.sin(seed))
+          // Uniform box emission with deterministic positions when the clock rewinds.
+          const random = (v: number) => {
+            const n = Math.sin(v) * 43758.5453
+            return n - Math.floor(n)
+          }
+          const x = W / 2 + unit * 25 * (random(seed) - .5)
           const origin = H * (emitter.velocity > 0 ? 1 : 0)
           const travel = age * emitter.velocity + .5 * age * age * emitter.force
-          const y = origin - unit * (travel + Math.cos(seed * 28) * 2)
+          const y = origin - unit * (travel + (random(seed + 13) - .5) * 4.5)
           const side = emitter.velocity > 0 ? 1 : -1
           const distance = (y / H - .5) * side - width * .5
           if (distance <= 0) continue
           const life = age / emitter.lifetime
           const growth = life * (3.659 + life * (-4.551 + life * 1.892))
           const size = emitter.size * unit * growth
-          ctx.globalAlpha = Math.sin(Math.PI * life) * Math.min(1, distance * 10)
+          const visibility = Math.min(1, distance * 10)
+          ctx.globalAlpha = Math.min(1, life * 5) * visibility * visibility * (3 - 2 * visibility)
           ctx.drawImage(this.cube, x - size / 2, y - size / 2, size, size)
         }
       }
@@ -202,11 +244,11 @@ export class LocalPipeline {
     gl.viewport(0, 0, w, h)
   }
 
-  finish(clock: number, x: number, y: number) {
+  finish(clock: number, x: number, y: number, effectElapsed = 0) {
     const gl = this.gl, w = this.width, h = this.height
     const { tracks, cuts, settings: s, freeze } = this.data
     const frozen = freeze !== undefined && clock >= freeze
-    const t = clock
+    const t = clock + effectElapsed
     const get = (key: string) => sampleTrack(tracks[this.data.bindings[key] ?? key], clock)
     const draw = () => gl.drawArrays(gl.TRIANGLES, 0, 3)
     const start = (name: string) => {
@@ -242,24 +284,53 @@ export class LocalPipeline {
       gl.disable(gl.BLEND)
     }
     for (const name of this.data.passes) {
+      const configured = this.configured.get(name)
+      if (configured) {
+        this.index = configured(this.buffers, this.index, w, h, clock, t)
+        continue
+      }
       if (name === 'framegrid' && get('gridGlobalBrightness') > 0) {
         const u = this.programs.framegrid(), a = s.framegrid
         map(u._MainTex, 1, 'FrameBase')
-        gl.uniform4f(u._MainTex_ST, 200, 200, 0, 0)
+        // FrameBase rotates UVs by 45 degrees. Keep cells square across aspect ratios.
+        const tiles = 9.55
+        gl.uniform4f(u._MainTex_ST, tiles * w / h, tiles, -tiles * w / h / 2, -tiles / 2)
         gl.uniform1f(u._GridBrightness, a[0])
         gl.uniform1f(u._BloomBrightness, a[1])
         gl.uniform3fv(u._GridColor, a.slice(2, 5))
         gl.uniform3fv(u._BloomColor, a.slice(5, 8))
         gl.uniform2f(u._Center, a[8], a[9])
+        gl.uniform4fv(u.hlslcc_mtx4x4unity_MatrixV, [.22 * w / h,0,0,0, 0,.22,0,0, 0,0,1,0, 0,0,-1,1])
         gl.uniform1f(u._Radius, get('gridRadius'))
         gl.uniform1f(u._Thickness, get('gridThickness'))
         gl.uniform1f(u._Smoothness, get('gridSmoothness'))
         gl.uniform1f(u._BaseBrightness, get('gridBaseBrightness'))
-        gl.uniform1f(u._GlobalBrightness, get('gridGlobalBrightness'))
+        gl.uniform1f(u._GlobalBrightness, get('gridGlobalBrightness') * .34)
         gl.enable(gl.BLEND)
         gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE)
         draw()
         gl.disable(gl.BLEND)
+      }
+      if (name === 'chapteredge' && get('edgePosY') > -550) {
+        const u = this.programs.chapteredge(), a = s.chapteredge
+        map(u._MainTex, 1, 'Edge2')
+        map(u._BlurTex, 2, 'Edge2_Blured')
+        gl.uniform4f(u._Time, t / 20, t, 2*t, 3*t)
+        gl.uniform4f(u._MainTex_ST, a[0], a[1], 0, 0)
+        gl.uniform1f(u._BodyBrightness, a[2] * .78)
+        gl.uniform1f(u._EdgeBrightness, a[3])
+        gl.uniform1f(u._Bloom, a[4] * 1.12)
+        gl.uniform1f(u._TimeShift, a[5])
+        gl.uniform1f(u._Opacity, a[6] * (tracks.edgeAlpha ? get('edgeAlpha') : .78))
+        gl.uniform3fv(u._Tint, a.slice(7, 10))
+        gl.uniform3fv(u._BloomColor, a.slice(10, 13))
+        const unit = Math.max(w / 1150, h / 620)
+        gl.viewport((w - 1150 * unit) / 2, h / 2 + (get('edgePosY') - 310) * unit, 1150 * unit, 620 * unit)
+        gl.enable(gl.BLEND)
+        gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ZERO, gl.ONE)
+        draw()
+        gl.disable(gl.BLEND)
+        gl.viewport(0, 0, w, h)
       }
       if (name === 'radialblur' && clock >= tracks.radialBlurRadius[0][0]) {
         const u = start(name)
@@ -362,8 +433,10 @@ export class LocalPipeline {
         gl.generateMipmap(gl.TEXTURE_2D)
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST)
         gl.uniform4fv(u._BloomColor, s.bloom.slice(5, 9))
-        gl.uniform1f(u.phiBrightness, get('bloomBrightness'))
-        gl.uniform1f(u._Intensity, s.bloom[4])
+        gl.uniform1f(u.phiBrightness, get('bloomBrightness') * (tracks.bloomRadius ? 2.3 : 1))
+        gl.uniform1f(u.phiThreshold, tracks.threshold ? get('threshold') : .308)
+        gl.uniform1f(u.phiLod, tracks.bloomRadius ? 3.25 + get('bloomRadius') : 4)
+        gl.uniform1f(u._Intensity, tracks.intensity ? get('intensity') : s.bloom[4])
         draw()
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
       }

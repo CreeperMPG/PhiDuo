@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { blockAppearance, channels, matchEffects, readEffects, sampleEffects, sampleTrack } from '../src/core/effectPack.ts'
 
 test('独立特效包按歌曲匹配，AT 时间轴支持倒退和重开', () => {
-  const file = new URL('../../backend/effects/DesultorySignals.effects.json', import.meta.url)
-  const packs = readEffects([JSON.parse(readFileSync(file, 'utf8'))])
-  const pack = packs.get('DesultorySignals.technoplanet')
+  const tracks = Object.fromEntries(channels.map(key => [key, [[100, 0], [108.24, 1], [110, 0]]]))
+  tracks.grid = [[115, 0], [120, 1], [125, 0]]
+  const pack = readEffects([{ version: 1, songId: 'test', tracks }]).get('test')
   assert.deepEqual(Object.keys(pack.tracks).sort(), [...channels].sort())
   const values = new Float32Array(channels.length)
   assert.equal(sampleEffects(pack, 3, values), false)

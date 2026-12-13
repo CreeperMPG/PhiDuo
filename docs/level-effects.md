@@ -1,75 +1,74 @@
-# 从 Unity Prefab 和 APK 生成 Phi Duo 谱面特效包
+# 从 Android 资源生成 Phi Duo 特效包
 
-Phi Duo 的[离线导入器](../backend/tools/import_effects.py)将一首歌的特效时间轴、着色器、材质参数和纹理写入一个 JSON 文件。后端按歌曲 ID 提供文件，游玩设备通过 WebGL 2 实时渲染。特效包默认匹配同曲各难度，也可以限制到指定难度，无需修改 PEZ 或重建曲库索引。
+Phi Duo 不分发游戏特效包。使用自己有权使用的 Android 161 版资源，在本地运行[转换工具](../backend/tools/build_effects.py)。生成的是 v2 JSON，每首歌一个文件。转换不需要启动后端，也不需要安装 Unity 或单独导出 Prefab。游玩时需要支持 WebGL 2 的浏览器和对应的谱面。
 
-**当前已验证 Android 161 版的 Desultory Signals、ハテ和 Message SP。** Message 使用下方的独立导入命令。 如果已经有这两首歌的 Prefab 和 APK，直接按第一节操作。适配其他曲目请先读[如何适配新曲](#如何适配新曲)。
+## 快速开始
 
-## 转换已支持的歌曲
+### 1. 准备资源和 Python 环境
 
-### 1. 准备输入文件
+任选一种输入。
 
-| 文件 | 如何准备 | 导入器从中读取什么 |
-| --- | --- | --- |
-| `*LevelEffects.prefab` | 用 Unity 资源导出工具将对应的特效预制体导出为 UTF-8 Unity YAML，保留原文件名 | 动画关键帧、切割事件和时间参数 |
-| Android APK | 保留与 Prefab 对应的完整安装包，直接传入 APK 文件路径 | Unity 资源索引、Settings、GLES 3 着色器、材质和纹理 |
-| `PhiDuo.exe` | 构建后端，或使用已有的 Windows 构建 | 导入器用它确认输出目录，运行转换时无需启动服务 |
+- **完整 APK**。直接提供 APK 文件路径。
+- **已解包的资源目录**。提供包含 `assets` 的上一级目录。保留原文件名和相对路径，至少要有 `assets/aa/catalog.json`、`assets/aa/Android/` 下的原始资源包和 `assets/bin/Data/` 下的 Unity 数据。不要将多个版本的资源混用。仅导出 PNG、Shader 文本或 YAML 会丢失资源引用。
 
-手头只有 APK 时，可在 Unity 资源导出工具中打开安装包，按 `DesultorySignalsLevelEffects` 或 `HateLevelEffects` 搜索预制体。选择能保留序列化组件的项目导出方式。用文本编辑器打开导出的文件，确认有 `--- !u!` 分隔的文档、`MonoBehaviour`、`vignetteRadius` 和 `keys`。只有 GameObject 层级、缺少脚本字段的导出结果无法转换。
-
-目前命令行要求提供已导出的 Prefab。无需单独传入 `.meta`、导出的 C# 文件或解压后的 APK 目录。导入器按 Prefab 文件名选择适配配置，改名可能导致匹配失败。
-
-### 2. 在仓库根目录运行
-
-以下命令使用 Windows PowerShell。示例已用 Python 3.11 验证。已有后端程序时可以跳过构建，将 `$server` 改为实际运行的 `PhiDuo.exe` 所在目录。
+以下命令在仓库根目录的 PowerShell 中运行，使用 Python 3.11。虚拟环境放在后端的构建目录内，清理该目录后需重新安装依赖。
 
 ```powershell
-dotnet build .\backend\PhiDuo.csproj -c Debug
-$server = (Resolve-Path ".\backend\bin\Debug\net10.0").Path
-
-python -m pip install UnityPy==1.10.18 PyYAML==6.0.2 lz4==3.1.10
-
-# 将这两项换成本机的文件和目录
+py -3.11 -m venv .\backend\bin\effects-venv
+$python = ".\backend\bin\effects-venv\Scripts\python.exe"
+& $python -m pip install -r .\backend\tools\requirements.txt
 $apk = "D:\Example\game.apk"
-$prefabs = "D:\Example\Prefabs"
-
-# 每条命令独立转换一首歌，按需执行
-python -X utf8 .\backend\tools\import_effects.py "$prefabs\HateLevelEffects.prefab" "$apk" "$server"
-python -X utf8 .\backend\tools\import_effects.py "$prefabs\DesultorySignalsLevelEffects.prefab" "$apk" "$server"
+$server = "D:\Example\PhiDuo"
 ```
 
-三个位置参数依次是 **Prefab 文件、APK 文件、后端程序目录**。脚本会创建 `local-effects`，先写入临时文件，再替换同名 JSON。重新导入会覆盖之前的转换结果。需要保留手动修改时，请先将备份移出该目录。
+将 `$server` 换成实际运行的 `PhiDuo.exe` 所在目录，或任意独立输出目录。使用源码 Debug 构建时通常为 `.\backend\bin\Debug\net10.0`。
 
-| 输入文件 | 输出文件，相对后端程序目录 | 参考结果 |
-| --- | --- | --- |
-| `HateLevelEffects.prefab` | `local-effects/ハテ.rNFrums.json` | 5 组着色器，12 条轨道，约 1.03 MiB |
-| `DesultorySignalsLevelEffects.prefab` | `local-effects/DesultorySignals.technoplanet.json` | 8 组着色器，16 条轨道，约 17.64 MiB |
+### 2. 生成特效包
 
-文件名中的歌曲 ID 来自曲库索引的 `songs` 键，区分大小写。显示曲名、难度名和 PEZ 文件名都不能代替它。切换到另一个构建目录时，需要将本地包放入新程序旁的 `local-effects`，或重新执行转换。
-
-### Message SP 的独立导入方式
-
-使用上面的 Python 环境、`$apk` 和 `$server`。此脚本从 Android 161 的 Addressables 目录定位 `LevelMod/MessageLevelEffects`，直接读取预制体的序列化组件，不需要另行导出 YAML。
+以下两条命令任选一条。第一条从 APK 生成全部 8 个包，第二条演示从解包目录仅生成指定曲目。
 
 ```powershell
-python -B -X utf8 .\backend\tools\import_message.py "$apk" "$server" --with-chart
+& $python -X utf8 .\backend\tools\build_effects.py "$apk" "$server"
+& $python -X utf8 .\backend\tools\build_effects.py "D:\Example\Unpacked" "$server" --only Retribution Luminescence
 ```
 
-已有 Message SP 谱面时可省略 `--with-chart`，只生成 `Message.くるぶっこちゃん.json`。加上该参数会额外生成或覆盖本地的 `Message.くるぶっこちゃん.SP.pez`，其中包含安装包内的 SP 谱面、音乐和曲绘。后端会向客户端提供这两个文件。曲库中已有同 ID 的 Message 且缺少 SP 时，前端会在 Others 下补充该谱面。原曲库文件保持不变。
+| `--only` 参数（区分大小写） | 曲目 | 说明 |
+| --- | --- | --- |
+| `Hate` | ハテ | 镜头、黑幕和噪点 |
+| `DesultorySignals` | Desultory Signals | 同一包用于各难度 |
+| `Message` | Message | 仅 SP Lv.?，默认不生成谱面 |
+| `Destruction321` | DESTRUCTION 3,2,1 | 含结尾事件 |
+| `Luminescence` | Luminescence | 含烟花时间参数 |
+| `DF` | Distorted Fate | 含倒计时和背景网格 |
+| `Retribution` | Retribution | 一个包同时支持毁灭线和重生线 |
+| `Qzk` | QZKago Requiem | 含 7 张画面及切换轨道 |
 
-只有 **SP Lv.?** 显示特效开关。该曲使用 17 条非空轨道，光带的两段加权曲线在导入时采样为线性小段。启用特效后游玩画面使用黑底，114.538 秒后可检查粒子和光带，134 秒附近检查万花筒。粒子运动和背景合成为近似实现。
+工具写入 `$server\local-effects\<songId>.json`，会替换同名文件。手动编辑过的包请提前备份。某首歌失败时其他歌曲继续生成，最后返回非零退出码并列出失败项。可用 `--only` 重试。新曲需要增加适配配置，详见[如何适配新曲](#如何适配新曲)。
 
-### 3. 验证输出
+### 3. 安装与验证
+
+若直接写到后端程序旁，刷新网页即可。使用独立输出目录时，可将生成的 JSON 复制到目标程序旁的 `local-effects`，或在后端控制台逐个导入。批量导入可先把 JSON 打成 ZIP。
+
+```powershell
+Compress-Archive -Path "$server\local-effects\*.json" -DestinationPath "$server\my-effects.zip"
+```
+
+在目标程序的 `phiduo>` 提示符后执行以下命令，替换为实际路径。已有包默认跳过，更新时使用 `effect add --replace`。
+
+```text
+effect add "D:\Example\PhiDuo\my-effects.zip"
+```
 
 启动上述目录中的后端，在 PowerShell 中查看服务实际发现的本地包。
 
 ```powershell
 $base = "http://localhost:19831/chart"
-Invoke-RestMethod "$base/effect_packs.json" |
+(Invoke-RestMethod "$base/effect_packs.json") |
     Where-Object { $_.localShader } |
     Select-Object songId, localShader
 ```
 
-刷新网页，进入对应歌曲的确认页，勾选「启用特殊效果」并开始。浏览器开发者工具的网络面板应显示对 `/chart/local-effects/<songId>.json` 的请求。前端会在当前页面复用已加载的包，重新导入后请刷新网页。
+刷新网页，进入对应歌曲的确认页，勾选「启用特殊效果」并开始。Retribution 在下拉框中选择「毁灭线」或「重生线」。浏览器开发者工具的网络面板应显示对 `/chart/local-effects/<songId>.json` 的请求。前端会在当前页面复用已加载的包，重新导入后请刷新网页。
 
 可以用以下片段做视觉检查。时间均为谱面时间。
 
@@ -77,6 +76,30 @@ Invoke-RestMethod "$base/effect_packs.json" |
 - **Desultory Signals AT** 在 83 秒附近观察放射线，108.1 秒观察切割，108.5 秒观察网格。146.753 秒后噪声和网格的部分运动停止，其他轨道继续采样。
 
 两首歌启用本地包后都会隐藏游玩 HUD，左上角暂停热区仍可用。建议再关闭特效游玩一次，确认普通画面不受影响。
+
+## 可选的专用转换方式
+
+### 使用已导出的 YAML Prefab
+
+如果需要替换ハテ或 Desultory Signals 的时间轴，使用下面的旧入口。保留原文件名，导出 UTF-8 Unity YAML，确认有 `--- !u!` 分隔的文档、`MonoBehaviour`、`vignetteRadius` 和 `keys`。着色器和纹理仍从同版 APK 读取。专用脚本使用上文的 Python 环境，`$server` 请指向已有的后端程序目录。
+
+```powershell
+$prefabs = "D:\Example\Prefabs"
+& $python -X utf8 .\backend\tools\import_effects.py "$prefabs\HateLevelEffects.prefab" "$apk" "$server"
+& $python -X utf8 .\backend\tools\import_effects.py "$prefabs\DesultorySignalsLevelEffects.prefab" "$apk" "$server"
+```
+
+### Message SP 的独立导入方式
+
+使用上面的 Python 环境、`$apk` 和 `$server`。此脚本从 Android 161 的 Addressables 目录定位 `LevelMod/MessageLevelEffects`，直接读取预制体的序列化组件，不需要另行导出 YAML。
+
+```powershell
+& $python -B -X utf8 .\backend\tools\import_message.py "$apk" "$server" --with-chart
+```
+
+已有 Message SP 谱面时可省略 `--with-chart`，只生成 `Message.くるぶっこちゃん.json`。加上该参数会额外生成或覆盖本地的 `Message.くるぶっこちゃん.SP.pez`，其中包含安装包内的 SP 谱面、音乐和曲绘。后端会向客户端提供这两个文件。曲库中已有同 ID 的 Message 且缺少 SP 时，前端会在 Others 下补充该谱面。原曲库文件保持不变。
+
+只有 **SP Lv.?** 显示特效开关。该曲使用 17 条非空轨道，光带的两段加权曲线在导入时采样为线性小段。启用特效后游玩画面使用黑底，114.538 秒后可检查粒子和光带，134 秒附近检查万花筒。粒子运动和背景合成为近似实现。
 
 ## 转换原理
 
@@ -141,7 +164,7 @@ Prefab 保存的是序列化数据。控制器还决定何时启用效果、如�
 | `freeze` | 可选。控制噪声移动、演化、位移和网格缩放的停止时间 |
 | `endTime` | ハテ导出的结束时间。当前前端没有用这个字段控制结算 |
 
-后端的 `effects/*.effects.json` 是版本 1 的兼容包，使用预设效果和归一化轨道。版本 2 本地包放在 `local-effects/*.json`。两者可以共用同一个歌曲 ID。没有 WebGL 2 时，Desultory Signals 可以使用兼容包，只有本地包的ハテ会隐藏特效选项。
+后端的 `effects/*.effects.json` 是版本 1 的兼容包，使用预设效果和归一化轨道。版本 2 本地包放在 `local-effects/*.json`。两者可以共用同一个歌曲 ID。没有 WebGL 2 时，只有自行安装了 v1 兼容包的歌曲才能使用兼容效果。
 
 ### 单曲画面设置
 
@@ -165,7 +188,7 @@ Prefab 保存的是序列化数据。控制器还决定何时启用效果、如�
 ## 如何适配新曲
 
 1. **核对歌曲 ID 和控制器。** 从曲库索引确认 `songId`。检查 Prefab 中的组件、Settings 引用和时间轴，结合控制器的初始化与逐帧更新逻辑，记录执行顺序、单位换算、开关条件和额外 UI 图层。仅凭资源名称无法确定哪些效果实际启用。
-2. **添加导入配置。** 在 [import_effects.py](../backend/tools/import_effects.py) 的 `PROFILES` 中增加一项。键由文件名去掉扩展名、转小写、移除末尾的 `leveleffects` 得到。配置包含 `songId`、`start`、`passes` 和 `bindings`。核对 APK 的资源前缀是否也符合这个规则。
+2. **添加导入配置。** 在 [build_effects.py](../backend/tools/build_effects.py) 的 `BUILDERS` 注册构建函数。对于与ハテ使用同类资源的歌曲，在 [import_effects.py](../backend/tools/import_effects.py) 的 `PROFILES` 中增加一项。键由文件名去掉扩展名、转小写、移除末尾的 `leveleffects` 得到。配置包含 `songId`、`start`、`passes` 和 `bindings`。核对 APK 的资源前缀是否也符合这个规则。
 3. **核对时间轴解析。** 目前 `timeline()` 用 `vignetteRadius` 定位组件，并依据 `endTime` 或 `freezeTime` 与五组切割事件读取附加字段。新曲结构不同时应添加对应解析分支。缺少这些字段时，仅修改 `PROFILES` 无法完成转换。
 4. **核对资源解析。** 确认每个处理步骤的 Shader 变体、Settings 布局、纹理名称和通道。当前网格提取逻辑专用于 Desultory Signals。其他网格材质需要单独核对。
 5. **复用或扩展渲染器。** 已有步骤的参数含义相同时可直接复用。新效果需要在 [LocalEffects.ts](../frontend/src/render/LocalEffects.ts) 注册必需轨道，补充纹理上传、Uniform 绑定和绘制逻辑。遇到新的背景或 HUD 行为，还需检查 [GameRenderer.ts](../frontend/src/render/GameRenderer.ts)。
@@ -175,7 +198,7 @@ Prefab 保存的是序列化数据。控制器还决定何时启用效果、如�
 
 | 现象 | 排查方法 |
 | --- | --- |
-| `Expected the directory containing PhiDuo.exe` | 第三个参数传入 EXE 所在目录。检查 Debug、Release 和发布目录是否混用 |
+| `Expected the directory containing PhiDuo.exe` | 使用专用脚本时，输出参数传入 EXE 所在目录。检查 Debug、Release 和发布目录是否混用 |
 | `KeyError` 或 `StopIteration` | 检查 Prefab 文件名、配置键、YAML 组件和关键字段，确认导出器保留了脚本数据 |
 | `Unsupported animation` | 检查报错轨道的时间顺序、`separated` 和缓动类型 |
 | `Missing GLES3 program` 或 `Incomplete assets` | 确认 APK 版本、图形后端、资源引用及纹理布局与导入器匹配 |
@@ -189,7 +212,44 @@ Prefab 保存的是序列化数据。控制器还决定何时启用效果、如�
 使用上述依赖和 Android 161 安装包，在仓库根目录执行以下命令，一次生成 DESTRUCTION 3,2,1、Luminescence 和 Distorted Fate 的本地包。
 
 ```powershell
-python -B -X utf8 .\backend\tools\import_chapter.py "$apk" "$server"
+& $python -B -X utf8 .\backend\tools\import_chapter.py "$apk" "$server"
 ```
 
-DF 在 125.2 至 150 秒间用 COUNTDOWN 替换连击显示。边缘光、泛光和 Luminescence 的爆发粒子为近似效果，未实现剧情解锁和分数分支。
+DF 在 125.2 至 150 秒间用 COUNTDOWN 替换连击显示。DF 和 321 使用 FrameBase 菱格、Edge2 和 Edge2_Blured 纹理。更新转换器后请重新导入本地包，以生成 chapteredge 通道和 321 结尾事件。
+
+321 在预制体的 endTime 处冻结谱面，使用 Web Audio 以 0.75 倍速连续重复预解码片段，并继续更新故障画面。按录像约 2.85 秒后显示浏览器弹窗，确认后进入结算。按钮文字由浏览器决定。
+
+Luminescence 的烟花使用按谱面时间求值的粒子轨迹，不显示剧情文字。泛光、粒子轨迹和音频重复节奏均为近似效果。
+
+## 通过 JSON 添加自定义渲染通道
+
+[可直接导入的示例](example.effects.json) 会在第 1 至 5 秒叠加渐入渐出的暖色。将 `songId` 改成曲库索引中的实际键，在后端执行 `effect add "D:/Music/My Effects/example.effects.json"`。刷新页面，选择歌曲并勾选特殊效果。要替换同版本的包，使用 `effect add --replace "D:/Music/My Effects/example.effects.json"`。v2 文件限制为 32 MiB，后端检查包结构，实际着色器由客户端 WebGL 2 编译。只导入可信来源的着色器。
+
+v2 沿用 `start`、`tracks`、`bindings`、`shaders`、`textures`、`settings` 和 `cuts`，未用的对象填 `{}`，未用的 cuts 填 `[]`。新增两个可选对象。
+
+- `customPasses` 以通道名为键。把通道名放进 `passes`，可以与内置通道交错、重复使用，总计最多 16 步。名字不能与内置通道、noise 或 kaleido 冲突。
+- `textureSpecs` 以纹理名为键，像素从同名 `textures` 的 Base64 解码。使用紧密排列的 8 位像素，首行对应 UV 的底部。指定 `width`、`height`、`channels`（1、3 或 4）。`filter` 支持 linear（默认）或 nearest，`wrap` 支持 clamp（默认）或 repeat。
+
+| 通道字段 | 含义 |
+|---|---|
+| shader、variant | 选取 `shaders[shader][variant]` 中的一对顶点和片元源码。默认同名和第 0 个变体。多个通道可以共用同一个程序源码。 |
+| from、until、enabled | 谱面秒数区间，包含起点，不含终点。enabled 为 0 时跳过，默认开启。 |
+| samplers | 将 sampler2D 名映射到纹理名，`$scene` 表示上一步的输出。`_MainTex` 默认绑定到 `$scene`。 |
+| uniforms | 支持 float、int、bool、浮点及整数向量、mat4 和上述类型的数组。向量和矩阵按分量展开，矩阵使用列主序。 |
+| viewport | 左下角 x、y、宽、高四个标量，单位为当前画面宽高的比例，默认全屏。区域外保留上一通道输出。 |
+| blend | replace（默认）、alpha、add（按源 Alpha 加色）、screen（滤色）。 |
+
+标量可以是数字、轨道名、内置值，或 `{"source":"amount","scale":0.5,"bias":0.1}`。先采样再乘 scale 并加 bias。内置值有 `$clock`（谱面秒数）、`$time`（含结尾动画时间）、`$width`、`$height`、`$aspect`。轨道使用严格递增的三元组 `[秒数, 数值, 缓动编号]`，首尾以外保持端点值。未手动绑定的 vec4 `_Time` 自动获取 Unity 格式的时间。
+
+自定义 GLSL ES 3.00 按原文编译。全屏三角形提供 `in_POSITION0` 和 `in_TEXCOORD0`，均可声明为 vec2。片元着色器需要自行输出正确的 Alpha。自定义通道支持全屏和矩形区域的后处理，尚不包含任意网格、跨帧反馈或新游戏事件的解释器。
+
+启动开发服务器后，在 frontend 执行 `node scripts/check-configured-pass.mjs`，使用已安装的 Edge 检查示例的时间插值、纹理、混合及局部绘制。
+
+## 事件特效包
+
+在仓库根目录执行 `& $python -X utf8 .\backend\tools\build_effects.py "$apk" "$server" --only Retribution Qzk`，生成以下两个独立 v2 包。转换器以 Android 161 的资源名和时序为准。
+
+- Retribution.nmyKryexe 用一个包提供毁灭线（FirstPhase）和重生线（SecondPhase）。判定计数影响生命值、颜色及锁定闪光，重开重置。不修改曲库解锁状态。
+- QZKagoRequiem 按动画片段里的精灵索引与黑白渐变时间切换画面。为满足包大小限制，七张图使用 1280×720 RGB。
+
+Retribution 两个阶段的 HP 归零时立即停止判定，音乐在 1 秒内淡出，死亡演出持续 1.5 秒后直接结算。未接入剧情或存档解锁。

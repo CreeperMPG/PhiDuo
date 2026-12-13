@@ -3,6 +3,7 @@ import { isBlockedByAreas } from '../core/blockArea.ts'
 import { AutoplaySampler, JudgementSystem, createFrameSamples, resetFrameSamples } from '../core/judge.ts'
 import type { JudgeResult, JudgeSample } from '../core/judge.ts'
 import { Scene, type NoteState } from '../core/scene.ts'
+import { LevelEvent } from './LevelEvent.ts'
 import { Stats } from '../core/stats.ts'
 import type { Chart } from '../core/types.ts'
 import type { CanvasStage } from '../render/CanvasStage.ts'
@@ -28,6 +29,15 @@ export class Player {
   private readonly renderer: GameRenderer
   private readonly chart: Chart
   private readonly scene: Scene
+  private event?: LevelEvent
+  private deathAt = -1
+  private resetEvent() {
+    this.deathAt = -1
+    const pack = this.renderer.effects
+    const local = pack?.local
+    this.event = local?.event?.kind === 'survival' ? new LevelEvent(local, local.event, this.chart.difficulty ?? 'IN', !!pack?.secondPhase) : undefined
+    this.event?.update(0, this.stats)
+  }
   private readonly stats: Stats
   private readonly sfx: Sfx | null
   private readonly input: PointerInput | null
@@ -55,13 +65,21 @@ export class Player {
   private startedAt = 0
   private pausedAt = 0
   private outbreakAt = 0
+  private destructStart = -1
+  private destructBuffer: AudioBuffer | null = null
+  private destructLoop: ReturnType<Sfx['playDestruction']> = null
+
+  private stopDestruction(): void {
+    this.destructLoop?.stop()
+    this.destructLoop = null
+  }
   /** BGM：有音频时谱面钟以音频时间为准，避免长期漂移 */
   private bgm: HTMLAudioElement | null = null
   private bgmFilter: ReturnType<Sfx['connectBlockMusicFilter']> = null
   private bgmStarted = false
   /** 谱面相对音频的延迟（秒） */
   private delaySeconds = 0
-  private readonly playbackSpeed: number
+  private playbackSpeed: number
   private musicVolume = 1
   private judgeDelaySeconds = 0
   /** 音频总时长（秒）；0 = 未知/不可用。用来把结束时间延伸到音乐末尾 */
@@ -107,6 +125,27 @@ export class Player {
     this.scene = new Scene(chart, fixedScrollSpeed ? 1 / playbackSpeed : 1)
     this.stats = new Stats(chart.totalNotes)
     this.scene.setViewport(stage.width, stage.height)
+  }
+
+  get speed(): number { return this.playbackSpeed }
+
+  changeSpeed(speed: number): void {
+    if (speed === this.playbackSpeed || this.state === 'ended' || this.state === 'outro') return
+    const now = this.paused ? this.pausedAt : performance.now()
+    if (this.state === 'playing') {
+      const elapsed = now - this.startedAt - TIMING.intro * 1000
+      this.startedAt += elapsed * (1 - this.playbackSpeed / speed)
+      if (this.audioEndedClock >= 0) {
+        this.audioEndedClock += (now - this.audioEndedAt) / 1000 * this.playbackSpeed
+        this.audioEndedAt = now
+      }
+    }
+    this.cancelScheduledHits()
+    this.playbackSpeed = this.judge.playbackSpeed = speed
+    if (this.bgm) {
+      this.bgm.defaultPlaybackRate = speed
+      this.bgm.playbackRate = speed
+    }
   }
 
   get playState(): PlayState {
@@ -189,6 +228,13 @@ export class Player {
     audio.addEventListener('loadedmetadata', captureDuration)
     audio.addEventListener('durationchange', captureDuration)
     this.bgm = audio
+    const destructAt = this.renderer.effects?.local?.hud?.destructAt
+    if (destructAt !== undefined && this.sfx) {
+      // The recorded crash repeats the music roughly one beat pair before the freeze.
+      void this.sfx.prepareDestruction(url, destructAt - .375).then(buffer => {
+        if (this.bgm === audio) this.destructBuffer = buffer
+      })
+    }
     this.bgmFilter = this.chart.blockAreas?.length ? this.sfx?.connectBlockMusicFilter(audio) ?? null : null
   }
 
@@ -215,6 +261,7 @@ export class Player {
   setMusicVolume(volume: number): void {
     if (volume === this.musicVolume) return
     this.musicVolume = volume
+    if (this.destructLoop) this.destructLoop.gain.gain.value = volume
     if (this.bgm && this.resumeCountdown <= 0) this.bgm.volume = volume
   }
 
@@ -230,6 +277,8 @@ export class Player {
   }
 
   private stopBgm(): void {
+    this.stopDestruction()
+    this.destructBuffer = null
     this.bgmFilter?.disconnect()
     this.bgmFilter = null
     if (!this.bgm) return
@@ -284,6 +333,7 @@ export class Player {
     this.stop()
     this.scene.reset()
     this.stats.reset()
+    this.resetEvent()
     this.judge.reset()
     this.sampler.reset()
     this.results.length = 0
@@ -296,6 +346,7 @@ export class Player {
       this.sampler.collect(this.scene, t, 0.02, this.samples)
       this.results.length = 0
       this.judge.update(this.scene, t, this.stats, this.results, this.samples)
+      this.event?.update(t, this.stats)
     }
 
     this.clock = clock
@@ -311,6 +362,7 @@ export class Player {
     this.scene.reset()
     this.scene.setViewport(this.stage.width, this.stage.height)
     this.stats.reset()
+    this.resetEvent()
     this.judge.reset()
     this.sampler.reset()
     this.input?.reset()
@@ -319,6 +371,7 @@ export class Player {
     this.particles = []
     this.clock = 0
     this.fps = 60
+    this.destructStart = -1
     this.setState('intro')
     this.bgmStarted = false
     this.judgedClock = 0
@@ -346,17 +399,20 @@ export class Player {
     this.running = false
     if (this.raf !== 0) cancelAnimationFrame(this.raf)
     this.raf = 0
+    this.stopDestruction()
     this.bgm?.pause()
     this.bgmFilter?.setBlocked(false)
   }
 
   /** 暂停：谱面钟冻结，画面继续绘制（便于显示暂停遮罩） */
   pause(): void {
+    if (this.deathAt >= 0) return
     if (this.paused || this.state === 'ended') return
     this.cancelScheduledHits()
     this.paused = true
     if (this.judgeDelaySeconds > 0) this.input?.reset()
     this.pausedAt = performance.now()
+    this.stopDestruction()
     this.bgm?.pause()
     this.bgmFilter?.setBlocked(false)
     this.sfx?.play('pause')
@@ -392,6 +448,7 @@ export class Player {
   private rewindForResume(now: number): void {
     this.resumeTarget ??= this.clock
     const target = this.resumeTarget - TIMING.resumeRewind * this.playbackSpeed
+    this.destructStart = -1
     this.clock = target
     this.audioEndedClock = -1
     this.resumeAudioPending = false
@@ -468,6 +525,16 @@ export class Player {
   }
 
   private update(now: number): void {
+    if (this.deathAt >= 0) {
+      const age = (now - this.deathAt) / 1000
+      if (this.bgm) this.bgm.volume = this.musicVolume * Math.max(0, 1 - age)
+      if (age >= 1.5) {
+        this.bgm?.pause()
+        this.setState('ended')
+        this.onEnd?.(this)
+      }
+      return
+    }
     // 暂停：谱面钟、判定、特效计时全部冻结
     if (this.paused) {
       this.lastNow = now
@@ -514,7 +581,26 @@ export class Player {
           ? audioTime - this.delaySeconds - this.chart.offset
           : wallClock
       // 结束时间 = max(谱面最后一个要素, 音乐末尾)：音乐还没放完就不能提前结算
-      if (this.clock >= this.endTime) {
+      const hud = this.renderer.effects?.local?.hud
+      if (hud?.endAlert && hud.destructAt !== undefined && (this.destructStart >= 0 || this.clock >= hud.destructAt)) {
+        if (this.destructStart < 0) {
+          this.destructStart = elapsed
+          if (this.destructBuffer) {
+            this.destructLoop = this.sfx?.playDestruction(this.destructBuffer, this.musicVolume) ?? null
+          }
+          if (this.destructLoop) bgm?.pause()
+          else if (bgm) bgm.playbackRate = .75
+        }
+        this.clock = hud.destructAt
+        if (elapsed - this.destructStart >= 2.85) {
+          this.stopDestruction()
+          bgm?.pause()
+          this.setState('ended')
+          window.alert(hud.endAlert)
+          this.onEnd?.(this)
+          return
+        }
+      } else if (this.clock >= this.endTime) {
         this.clock = this.endTime
         this.setState('outro')
         this.outbreakAt = elapsed
@@ -579,6 +665,14 @@ export class Player {
       this.results.length = 0
       // 手动输入每个画面帧匹配、评分一次，只有自动演示使用子步。
       this.judge.update(this.scene, c, this.stats, this.results, this.samples)
+      this.event?.update(c, this.stats)
+      if (this.event?.failed) {
+        this.deathAt = now
+        this.cancelScheduledHits()
+        this.input?.reset()
+        this.setState('outro')
+        return
+      }
       if (this.results.length > 0) this.consumeResults(now)
     }
     this.scheduleHits(judgeTarget)
@@ -690,9 +784,12 @@ export class Player {
       stats: this.stats,
       chart: this.chart,
       clock: this.clock,
+      effectElapsed: this.destructStart < 0 ? 0 : Math.max(0, elapsed - this.destructStart),
       duration: this.endTime,
       introTime: elapsed,
-      outroTime: this.state === 'outro' ? Math.max(0, elapsed - this.outbreakAt) : 0,
+      deathTime: this.deathAt < 0 ? undefined : (now - this.deathAt) / 1000,
+      survival: this.event,
+      outroTime: this.state === 'outro' && this.deathAt < 0 ? Math.max(0, elapsed - this.outbreakAt) : 0,
       realtime: now,
       fx: this.fx,
       particles: this.particles,

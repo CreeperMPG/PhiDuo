@@ -282,6 +282,14 @@
   cursor: pointer;
 }
 
+.lib__effects select {
+  padding: 5px 10px;
+  border: 1px solid #bec5d3;
+  border-radius: 7px;
+  background: white;
+  font: inherit;
+}
+
 .lib__effects input {
   margin: 0;
   width: 17px;

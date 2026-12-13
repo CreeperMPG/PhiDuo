@@ -28,7 +28,7 @@ app.innerHTML = `
       <button class="btn ghost" type="button" popovertarget="about">关于</button>
     </div>
     <section id="about" class="bar__play-options bar__about" popover aria-labelledby="about-title">
-      <h2 id="about-title">Phi Duo 版本 1.0.1</h2>
+      <h2 id="about-title">Phi Duo 版本 1.0.2</h2>
       <p>音乐游戏 Phigros 的网页模拟器，目前支持官方谱面</p>
       <p>Phi Duo 为开源软件，<a href="https://GitHub.com/CreeperMPG/PhiDuo" target="_blank" rel="noopener noreferrer">https://GitHub.com/CreeperMPG/PhiDuo</a></p>
       <p>本项目为非官方玩家项目，与南京鸽游网络有限公司及《Phigros》官方不存在授权、合作或运营关系。</p>
@@ -140,7 +140,10 @@ const fixedScrollButton = document.querySelector<HTMLButtonElement>('#fixed-scro
 speedSelect.value = String(settings.playbackSpeed)
 speedSelect.addEventListener('change', () => {
   const speed = PLAYBACK_SPEEDS.find(value => String(value) === speedSelect.value)
-  if (!autoplayRun && speed !== undefined) settings.playbackSpeed = speed
+  if (!speedSelect.disabled && speed !== undefined) {
+    settings.playbackSpeed = speed
+    autoplayRun?.player.changeSpeed(speed)
+  }
   syncPlayOptions()
 })
 fixedScrollButton.addEventListener('click', () => {
@@ -152,10 +155,11 @@ function syncPlayOptions(): void {
   const enabled = autoplayRun?.player.autoplay ?? settings.autoplay
   autoplayButton.setAttribute('aria-checked', String(enabled))
   autoplayButton.disabled = autoplayRun !== null && !autoplayRun.startedOn
-  speedSelect.disabled = autoplayRun !== null
+  speedSelect.value = String(settings.playbackSpeed)
+  speedSelect.disabled = !!autoplayRun && (!autoplayRun.startedOn || autoplayRun.player.playState === 'ended' || autoplayRun.player.playState === 'outro')
   fixedScrollOption.hidden = settings.playbackSpeed === 1
   fixedScrollButton.disabled = autoplayRun !== null
-  fixedScrollButton.setAttribute('aria-checked', String(settings.fixedScrollSpeed))
+  fixedScrollButton.setAttribute('aria-checked', String(!autoplayRun?.startedOn && settings.fixedScrollSpeed))
   autoplayNote.hidden = !autoplayRun?.startedOn
   if (autoplayNote.hidden) autoplayButton.removeAttribute('aria-describedby')
   else autoplayButton.setAttribute('aria-describedby', autoplayNote.id)
@@ -175,18 +179,45 @@ renderer.backgroundDim = settings.backgroundDim / 100
 renderer.weakenBlockArea = settings.weakenBlockArea
 stage.setGameShape(GAME_ASPECTS[settings.gameAspect], settings.gamePosition === 'custom' ? settings.gameMaxHeight : 0)
 
-function prepareAutoFullscreen(): (() => void) | undefined {
-  if (settings.gamePosition !== 'fullscreen' || document.fullscreenElement) return
-  const fillWindow = () => {
-    app.classList.add('fills-window')
-    syncFullscreenUi()
-  }
-  const request = stageHost.requestFullscreen
-    ? stageHost.requestFullscreen().catch(fillWindow)
-    : Promise.resolve().then(fillWindow)
-  return () => {
-    void request.then(() => {
-      if (!stageHost.classList.contains('is-playing')) return leaveFullscreen()
+async function enterAutoFullscreen(): Promise<boolean> {
+  if (settings.gamePosition !== 'fullscreen' || document.fullscreenElement) return true
+  try {
+    await stageHost.requestFullscreen()
+    return true
+  } catch {
+    // Downloads can outlast user activation. Retry directly in the new click handler.
+    const dialog = document.createElement('dialog')
+    dialog.className = 'fullscreen-prompt'
+    dialog.setAttribute('aria-labelledby', 'fullscreen-title')
+    dialog.innerHTML = `
+      <strong id="fullscreen-title">谱面已就绪</strong>
+      <p>浏览器未允许自动全屏，请选择游玩方式。</p>
+      <div>
+        <button class="lib__btn">不全屏</button>
+        <button class="lib__btn lib__btn--primary" autofocus>全屏并进入</button>
+      </div>`
+    document.body.append(dialog)
+    const [windowed, confirm] = dialog.querySelectorAll('button')
+    return new Promise<boolean>(resolve => {
+      dialog.oncancel = event => {
+        if (confirm.disabled) event.preventDefault()
+      }
+      dialog.onclose = () => {
+        dialog.remove()
+        resolve(dialog.returnValue === 'play')
+      }
+      windowed.onclick = () => dialog.close('play')
+      confirm.onclick = async () => {
+        windowed.disabled = confirm.disabled = true
+        try {
+          await stageHost.requestFullscreen()
+        } catch {
+          app.classList.add('fills-window')
+          syncFullscreenUi()
+        }
+        dialog.close('play')
+      }
+      dialog.showModal()
     })
   }
 }
@@ -205,12 +236,11 @@ const importDialog = new ImportDialog(document.body, async (next, media) => {
   } finally {
     if (media !== importedMedia) revokePezMedia(media)
   }
-}, prepareAutoFullscreen)
+})
 
 const library = new Library({
   supportsLocalEffects: typeof WebGL2RenderingContext !== 'undefined' && stage.gl instanceof WebGL2RenderingContext,
   onImport: () => importDialog.open(),
-  onPreparePlay: prepareAutoFullscreen,
   onPlay: async (request) => {
     const requestId = ++playbackRequest
     const next = parsePhigrosChart(JSON.parse(request.chartText), request.title)
@@ -300,10 +330,11 @@ async function startPlayback(): Promise<void> {
   if (!chart) return
   void sfx.unlock()
   const entering = !stageHost.classList.contains('is-playing')
+  if (entering && !await enterAutoFullscreen()) return
   disposePlayer()
   resultScreen.hide()
   const playbackSpeed = settings.playbackSpeed
-  const next = new Player(stage, renderer, chart, sfx, input, playbackSpeed, settings.fixedScrollSpeed)
+  const next = new Player(stage, renderer, chart, sfx, input, playbackSpeed, !settings.autoplay && settings.fixedScrollSpeed)
   const startedWithAutoplay = settings.autoplay
   next.autoplay = startedWithAutoplay
   autoplayRun = { player: next, startedOn: startedWithAutoplay }
@@ -316,13 +347,16 @@ async function startPlayback(): Promise<void> {
   void sfx.prepareResultMusic(playingChart.difficulty)
   // 音频 + 谱面延迟（延迟来自设置面板；重开时沿用同一份）
   next.setAudio(audioUrl ?? null, settings.audioDelayMs)
-  next.onStateChange = () => syncRotateButton()
+  next.onStateChange = () => {
+    syncRotateButton()
+    syncPlayOptions()
+  }
   next.onEnd = (finished) => {
     // 结算页不旋转：离场时自动复位
     setBoardFlipped(false)
     updatePauseUi()
     syncPlayOptions()
-    resultScreen.show(playingChart, finished.statsView, illustrationUrl, startedWithAutoplay, playbackSpeed)
+    resultScreen.show(playingChart, finished.statsView, illustrationUrl, startedWithAutoplay, finished.speed)
     void sfx.playResultMusic(playingChart.difficulty)
   }
   if (entering) {

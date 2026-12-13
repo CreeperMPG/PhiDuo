@@ -4,6 +4,7 @@ export const channels = ['vignette', 'rgbShift', 'glitch', 'distortion', 'grid',
 type Channel = typeof channels[number]
 type Key = [time: number, value: number, ease?: number]
 export type EffectScene = {
+  foregroundHud?: boolean
   showIllustration?: boolean
   blockArea?: { style?: 'inherit' | 'reduced', opacity?: number }
 }
@@ -17,8 +18,28 @@ export function blockAppearance(scene: EffectScene | undefined, reduced: boolean
   }
 }
 
+export type Scalar = number | string | { source: string, scale?: number, bias?: number }
+export type PassSpec = {
+  shader?: string
+  variant?: number
+  from?: number
+  until?: number
+  enabled?: Scalar
+  blend?: 'replace' | 'alpha' | 'add' | 'screen'
+  viewport?: [Scalar, Scalar, Scalar, Scalar]
+  uniforms?: Record<string, Scalar | Scalar[]>
+  samplers?: Record<string, string>
+}
+export type TextureSpec = {
+  width: number, height: number, channels: 1 | 3 | 4
+  filter?: 'linear' | 'nearest', wrap?: 'repeat' | 'clamp'
+}
+
 export type LocalEffects = {
-  hud?: { closeCornerUITime: number, closeAllUITime: number, openCountDownTime?: number, explosion?: number, stop?: number }
+  event?: import('../game/LevelEvent.ts').LevelEventSpec
+  customPasses?: Record<string, PassSpec>
+  textureSpecs?: Record<string, TextureSpec>
+  hud?: { closeCornerUITime: number, closeAllUITime: number, openCountDownTime?: number, explosion?: number, stop?: number, endAlert?: string, destructAt?: number }
   scene?: EffectScene
   tracks: Record<string, Key[]>
   cuts: { time: number, pos: { x: number, y: number }, lineDir: number, slashDir: number }[][]
@@ -49,6 +70,7 @@ export function sampleTrack(keys: Key[], t: number): number {
 }
 
 export type EffectPack = {
+  secondPhase?: boolean
   difficulty?: string
   levelText?: string
   supplement?: boolean

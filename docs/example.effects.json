@@ -1,0 +1,69 @@
+{
+  "version": 2,
+  "songId": "Example.Song",
+  "start": 0,
+  "passes": [
+    "colorWash"
+  ],
+  "customPasses": {
+    "colorWash": {
+      "from": 1,
+      "until": 6,
+      "uniforms": {
+        "strength": {
+          "source": "amount",
+          "scale": 0.5
+        },
+        "tint": [
+          1,
+          0.8,
+          0.5
+        ]
+      },
+      "samplers": {
+        "image": "$scene",
+        "mask": "white"
+      }
+    }
+  },
+  "tracks": {
+    "amount": [
+      [
+        1,
+        0,
+        0
+      ],
+      [
+        3,
+        1,
+        0
+      ],
+      [
+        5,
+        0,
+        0
+      ]
+    ]
+  },
+  "textureSpecs": {
+    "white": {
+      "width": 1,
+      "height": 1,
+      "channels": 3
+    }
+  },
+  "textures": {
+    "white": "////"
+  },
+  "shaders": {
+    "colorWash": [
+      [
+        "#version 300 es\nin vec2 in_POSITION0;\nin vec2 in_TEXCOORD0;\nout vec2 uv;\nvoid main(){ uv=in_TEXCOORD0; gl_Position=vec4(in_POSITION0,0.,1.); }",
+        "#version 300 es\nprecision highp float;\nin vec2 uv;\nuniform sampler2D image, mask;\nuniform vec3 tint;\nuniform float strength;\nout vec4 color;\nvoid main(){ color=vec4(mix(texture(image,uv).rgb,tint,strength*texture(mask,uv).r),1.); }"
+      ]
+    ]
+  },
+  "bindings": {},
+  "settings": {},
+  "cuts": []
+}

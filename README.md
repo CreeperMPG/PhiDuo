@@ -37,6 +37,7 @@ import my-pack "D:/Music/My Pack"
 | `help` | 查看命令 |
 | `list` | 查看曲包及其本地路径 |
 | `import <ID> <目录>` | 注册本地曲包目录 |
+| `effect add [--replace] <JSON或ZIP路径>` | 导入单个 JSON 或 ZIP 内各级目录的所有有效特效包，加 `--replace` 更新已有包 |
 | `index <ID>` | 重新扫描曲包并生成索引 |
 | `open` | 用默认浏览器打开 Phi Duo |
 | `exit` | 停止后端 |
@@ -60,7 +61,9 @@ pnpm -C frontend verify:fast
 
 快速验证读取 `frontend/tests/` 中的演示与测试谱面。更多后端配置见[后端说明](backend/README.md)。
 
-要从 Unity Prefab 和 Android 安装包生成本地特效包，请参阅[谱面特效转换指南](docs/level-effects.md)。
+## 本地特效包
+
+项目不分发游戏特效包。使用 Python 3.11 和 Android 161 版 APK 或解包目录，可通过 [build_effects.py](backend/tools/build_effects.py) 生成全部 8 首已适配歌曲的特效包。详见[资源准备、生成与导入步骤](docs/level-effects.md)。
 
 ## 项目声明
 

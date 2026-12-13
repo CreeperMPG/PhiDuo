@@ -169,13 +169,15 @@ export class LevelEffects {
     }
   }
 
-  draw(stage: CanvasStage, pack: EffectPack, clock: number, hasBlocks: boolean, blockOpacity = 1): boolean {
+  draw(stage: CanvasStage, pack: EffectPack, clock: number, hasBlocks: boolean, blockOpacity = 1, effectElapsed = 0): boolean {
     const gl = this.gl
     if (gl.isContextLost()) return false
     const pipeline = pack.local && this.pipeline?.data === pack.local ? this.pipeline : null
     if (pipeline) {
       this.values.fill(0)
       if (clock < pipeline.data.start) return false
+      // Skip the canvas upload and intermediate targets for identity colour correction.
+      if (!hasBlocks && pipeline.identityColor) return false
     } else if (!sampleEffects(pack, clock, this.values)) return false
     const { width, height, offsetX } = stage
     const bottom = gl.drawingBufferHeight - height - stage.offsetY
@@ -215,7 +217,7 @@ export class LevelEffects {
     gl.uniform1f(u.aspect, width / height)
     gl.uniform1fv(u['fx[0]'], this.values)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
-    pipeline?.finish(clock, offsetX, bottom)
+    pipeline?.finish(clock, offsetX, bottom, effectElapsed)
     return true
   }
 }

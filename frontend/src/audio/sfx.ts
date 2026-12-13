@@ -23,6 +23,8 @@ export class Sfx {
   private hitBus: GainNode | null = null
   private readonly buffers = new Map<SfxKind, AudioBuffer>()
   private readonly offsets = new Map<SfxKind, number>()
+  // BufferSource is single-use. Keep ready-to-start voices off the input path.
+  private readonly voices = new Map<SfxKind, AudioBufferSourceNode[]>()
   private readonly pendingHits = new Map<AudioBufferSourceNode, number>()
   private readonly resultTracks = new Map<ResultTrack, Promise<AudioBuffer | null>>()
   private resultLoop: { source: AudioBufferSourceNode; gain: GainNode } | null = null
@@ -85,6 +87,58 @@ export class Sfx {
     }
   }
 
+  // Build one short repeating buffer up front. Seeking a media element every
+  // 32 ms can starve its decoder, especially on mobile browsers.
+  async prepareDestruction(url: string, at: number) {
+    const ctx = this.ctx
+    if (!ctx) return null
+    try {
+      const response = await fetch(url)
+      if (!response.ok) return null
+      const music = await ctx.decodeAudioData(await response.arrayBuffer())
+      const rate = music.sampleRate
+      const pitch = .75
+      // The recorded repeats fall on 256-sample boundaries at 48 kHz.
+      const lengths = [6, 6, 6, 7, 5, 7, 6, 7].map(blocks => Math.round(blocks * 256 * rate * pitch / 48000))
+      const start = Math.round(at * rate)
+      if (start < 0 || start + Math.max(...lengths) > music.length) return null
+      const buffer = ctx.createBuffer(music.numberOfChannels, lengths.reduce((a, b) => a + b), rate)
+      for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+        const samples = music.getChannelData(ch)
+        const output = buffer.getChannelData(ch)
+        let cursor = 0
+        for (const length of lengths) {
+          output.set(samples.subarray(start, start + length), cursor)
+          cursor += length
+        }
+      }
+      return buffer
+    } catch {
+      return null
+    }
+  }
+
+  playDestruction(buffer: AudioBuffer, volume: number) {
+    const ctx = this.ctx
+    if (!ctx || ctx.state !== 'running') return null
+    const source = ctx.createBufferSource()
+    const gain = ctx.createGain()
+    gain.gain.value = volume
+    source.buffer = buffer
+    source.loop = true
+    source.playbackRate.value = .75
+    source.connect(gain).connect(ctx.destination)
+    source.start()
+    return {
+      gain,
+      stop() {
+        source.stop()
+        source.disconnect()
+        gain.disconnect()
+      },
+    }
+  }
+
   connectBlockMusicFilter(audio: HTMLAudioElement): { setBlocked: (blocked: boolean) => void; disconnect: () => void } | null {
     const ctx = this.ctx
     if (!ctx) return null
@@ -140,6 +194,9 @@ export class Sfx {
         if (!buffer) return
         this.buffers.set(kind, buffer)
         if (kind === 'tap' || kind === 'drag' || kind === 'flick') {
+          const voices: AudioBufferSourceNode[] = []
+          this.voices.set(kind, voices)
+          for (let i = 0; i < 4; i++) voices.push(this.prepareVoice(ctx, buffer, voices))
           // 只跳过起音前的弱信号，保留 0.5ms 余量。更换素材后按实际采样率重算。
           let onset = Math.min(buffer.length, Math.floor(buffer.sampleRate * 0.012))
           for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
@@ -227,6 +284,20 @@ export class Sfx {
     }
   }
 
+  private prepareVoice(ctx: AudioContext, buffer: AudioBuffer, voices: AudioBufferSourceNode[]) {
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    source.connect(this.hitBus!)
+    source.onended = () => {
+      this.pendingHits.delete(source)
+      source.disconnect()
+      if (voices.length < 4 && ctx === this.ctx && ctx.state !== 'closed') {
+        voices.push(this.prepareVoice(ctx, buffer, voices))
+      }
+    }
+    return source
+  }
+
   play(kind: SfxKind, delay = 0): boolean {
     const ctx = this.ctx
     const buffer = this.buffers.get(kind)
@@ -236,14 +307,19 @@ export class Sfx {
       return false
     }
 
-    const when = ctx.currentTime + Math.max(0, delay)
-    const source = ctx.createBufferSource()
-    source.buffer = buffer
-    const gameplay = kind === 'tap' || kind === 'drag' || kind === 'flick'
-    source.connect(gameplay ? this.hitBus : ctx.destination)
-    source.onended = () => {
-      this.pendingHits.delete(source)
-      source.disconnect()
+    const when = delay > 0 ? ctx.currentTime + delay : 0
+    const voices = this.voices.get(kind)
+    let source: AudioBufferSourceNode
+    if (voices) {
+      source = voices.pop() ?? this.prepareVoice(ctx, buffer, voices)
+    } else {
+      source = ctx.createBufferSource()
+      source.buffer = buffer
+      source.connect(ctx.destination)
+      source.onended = () => {
+        this.pendingHits.delete(source)
+        source.disconnect()
+      }
     }
     source.start(when, this.offsets.get(kind) ?? 0)
     if (delay > 0) this.pendingHits.set(source, when)

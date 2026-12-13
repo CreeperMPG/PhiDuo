@@ -193,6 +193,7 @@ static void RunConsole(ChartLibrary library, IHostApplicationLifetime lifetime, 
                     WriteHelpLine("list", "查看已配置的曲包");
                     WriteHelpLine("import <ID> <目录>", "导入本地目录，缺少 index.json 时扫描 PEZ");
                     WriteHelpLine("index <ID>", "重新扫描该曲包的 PEZ 并生成索引");
+                    WriteHelpLine("effect add <JSON或ZIP>", "导入单个或批量特效包，覆盖时在路径前加 --replace");
                     WriteHelpLine("open", "用默认浏览器打开 Phi Duo");
                     WriteHelpLine("exit", "停止后端并退出");
                     break;
@@ -208,6 +209,9 @@ static void RunConsole(ChartLibrary library, IHostApplicationLifetime lifetime, 
                     break;
                 case "import" when parts.Length == 3:
                     WriteConsole(library.Import(parts[1], parts[2].Trim('"')), ConsoleColor.Green);
+                    break;
+                case "effect" when parts.Length == 3 && parts[1].Equals("add", StringComparison.OrdinalIgnoreCase):
+                    WriteConsole(EffectImporter.Add(parts[2], (text, color) => WriteConsole(text, color)), ConsoleColor.Green);
                     break;
                 case "index" when parts.Length == 2:
                     WriteConsole(library.Index(parts[1]), ConsoleColor.Green);

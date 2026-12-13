@@ -62,7 +62,7 @@ export function lateralDistance(note: NoteState, x: number, y: number): number {
 
 export class JudgementSystem {
   private cursor = 0
-  private readonly playbackSpeed: number
+  playbackSpeed: number
 
   constructor(playbackSpeed = 1) {
     this.playbackSpeed = playbackSpeed
